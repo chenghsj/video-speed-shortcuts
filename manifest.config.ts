@@ -17,10 +17,11 @@ export default defineManifest(({ mode }) => {
 
   return {
     manifest_version: 3,
-    name: 'Video Speed Shortcuts',
-    short_name: 'Video Speed',
+    name: '__MSG_extensionName__',
+    short_name: '__MSG_extensionShortName__',
+    default_locale: 'en',
     version: packageJson.version,
-    description: 'Control HTML5 video speed on any website with customizable shortcuts.',
+    description: '__MSG_extensionDescription__',
     icons: {
       16: 'icons/icon-16.png',
       32: 'icons/icon-32.png',
@@ -44,7 +45,7 @@ export default defineManifest(({ mode }) => {
         },
     action: {
       default_popup: 'popup.html',
-      default_title: 'Open Video Speed Shortcuts popup',
+      default_title: '__MSG_actionTitle__',
       default_icon: {
         16: 'icons/icon-16.png',
         32: 'icons/icon-32.png',

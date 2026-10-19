@@ -1,0 +1,14 @@
+{
+  "extensionName": {
+    "message": "Video Speed Shortcuts"
+  },
+  "extensionShortName": {
+    "message": "Video Speed"
+  },
+  "extensionDescription": {
+    "message": "Control HTML5 video speed on any website with customizable shortcuts."
+  },
+  "actionTitle": {
+    "message": "Open Video Speed Shortcuts popup"
+  }
+}

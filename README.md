@@ -25,6 +25,7 @@ A Manifest V3 browser extension that controls standard HTML5 video elements with
 - Use the popup for quick enable/disable controls, indicator visibility, language, and theme.
 - Configure per-site rules that can disable shortcuts or override the preferred speed and action hints.
 - Detect the interface language automatically, or choose English, Traditional Chinese, Simplified Chinese, Japanese, or Korean; choose System, Light, or Dark theme.
+- Extension names, descriptions, and toolbar tooltips support the same five languages and follow the browser language, with English as the fallback.
 - Select the playing or most visible video when a page contains multiple videos.
 - Run in website frames where extension content scripts are allowed.
 
@@ -53,6 +54,8 @@ For Firefox, open `about:debugging#/runtime/this-firefox`, select **Load Tempora
 To rebuild only one browser target, run `npm run build:chromium` or `npm run build:firefox`.
 
 ## Release builds
+
+Localized names, descriptions, and Edge search terms are available in [Store listing copy](docs/store-listings.md).
 
 To build both store packages locally, run:
 

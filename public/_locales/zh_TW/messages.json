@@ -1,0 +1,14 @@
+{
+  "extensionName": {
+    "message": "影片倍速快捷鍵"
+  },
+  "extensionShortName": {
+    "message": "影片倍速"
+  },
+  "extensionDescription": {
+    "message": "使用自訂快捷鍵，在各個網站上控制 HTML5 影片播放速度。"
+  },
+  "actionTitle": {
+    "message": "開啟影片倍速快捷鍵彈出視窗"
+  }
+}

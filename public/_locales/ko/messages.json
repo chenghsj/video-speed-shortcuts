@@ -1,0 +1,14 @@
+{
+  "extensionName": {
+    "message": "동영상 속도 단축키"
+  },
+  "extensionShortName": {
+    "message": "동영상 속도"
+  },
+  "extensionDescription": {
+    "message": "사용자 지정 단축키로 다양한 웹사이트에서 HTML5 동영상 재생 속도를 조절하세요."
+  },
+  "actionTitle": {
+    "message": "동영상 속도 단축키 팝업 열기"
+  }
+}

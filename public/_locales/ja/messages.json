@@ -1,0 +1,14 @@
+{
+  "extensionName": {
+    "message": "動画速度ショートカット"
+  },
+  "extensionShortName": {
+    "message": "動画速度"
+  },
+  "extensionDescription": {
+    "message": "カスタマイズ可能なショートカットで、各ウェブサイトの HTML5 動画の再生速度を操作できます。"
+  },
+  "actionTitle": {
+    "message": "動画速度ショートカットのポップアップを開く"
+  }
+}

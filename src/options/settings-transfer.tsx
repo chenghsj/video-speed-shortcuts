@@ -18,7 +18,8 @@ import {
   type ParsedSettingsBackup,
   type SettingsBackupErrorCode,
 } from '../shared/settings-backup'
-import { SHORTCUT_ACTIONS, type Locale, type Theme, type VideoSpeedSettings } from '../shared/types'
+import { listShortcuts } from '../shared/shortcuts'
+import type { Locale, Theme, VideoSpeedSettings } from '../shared/types'
 
 type Translate = (key: TranslationKey, values?: Record<string, string | number>) => string
 
@@ -73,6 +74,7 @@ export const SettingsTransfer = ({ settings, t, onImport }: SettingsTransferProp
     () => pending ? formatExportedAt(pending.exportedAt, pending.settings.locale) : '',
     [pending]
   )
+  const shortcuts = pending ? listShortcuts(pending.settings) : []
 
   const exportSettings = (): void => {
     const now = new Date()
@@ -195,8 +197,8 @@ export const SettingsTransfer = ({ settings, t, onImport }: SettingsTransferProp
               <div>
                 <dt className="text-xs text-muted-foreground">{t('backupShortcuts')}</dt>
                 <dd className="mt-0.5 font-medium">{t('backupShortcutsValue', {
-                  total: SHORTCUT_ACTIONS.length,
-                  enabled: SHORTCUT_ACTIONS.filter(action => pending.settings.shortcutEnabled[action]).length,
+                  total: shortcuts.length,
+                  enabled: shortcuts.filter(shortcut => shortcut.enabled).length,
                 })}</dd>
               </div>
               <div>

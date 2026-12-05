@@ -38,9 +38,9 @@ describe('current-site popup controls', () => {
     expect(host).toBe('video.example.com')
     expect(result.siteRules).toEqual([
       siteRules[0],
-      { host: 'video.example.com', enabled: true, targetSpeed: 1.5, showIndicator: false },
+      { host: 'video.example.com', enabled: true, paused: false, targetSpeed: 1.5, showIndicator: false },
     ])
-    expect(result.undo).toEqual({ host: 'video.example.com', kind: 'reactivated' })
+    expect(undoBlockedSite(result.siteRules, result.undo!)).toEqual(siteRules)
   })
 
   it('does not add a redundant rule when a parent domain already blocks the site', () => {
@@ -60,14 +60,20 @@ describe('current-site popup controls', () => {
     expect(undoBlockedSite(result.siteRules, result.undo!)).toEqual([])
   })
 
-  it('reactivates a paused rule and restores it when undone', () => {
-    const original = [{ host: 'example.com', enabled: false, targetSpeed: null, showIndicator: null }]
-    const result = addBlockedSite(original, 'example.com')
+  it('keeps site settings added between a popup block and undo', () => {
+    const { siteRules, undo } = addBlockedSite([], 'example.com')
+    const edited = [{ ...siteRules[0], targetSpeed: 1.75, paused: true }]
+    expect(undoBlockedSite(edited, undo!)).toEqual([{ ...edited[0], enabled: false }])
+  })
 
-    expect(result.siteRules).toEqual([
-      { host: 'example.com', enabled: true, targetSpeed: null, showIndicator: null },
-    ])
-    expect(result.undo).toEqual({ host: 'example.com', kind: 'reactivated' })
+  it.each([true, false])('restores the pause and previous shortcut block (%s) on undo', enabled => {
+    const parent = { host: 'example.com', enabled: false, targetSpeed: null, showIndicator: null }
+    const rule = { host: 'video.example.com', paused: true, enabled, targetSpeed: 2.25, showIndicator: false }
+    const original = [parent, rule]
+    const host = getSiteRuleHost('watch.video.example.com', original)
+    expect(host).toBe(rule.host)
+    const result = addBlockedSite(original, host)
+    expect(result.siteRules).toEqual([parent, { ...rule, enabled: true, paused: false }])
     expect(undoBlockedSite(result.siteRules, result.undo!)).toEqual(original)
   })
 })

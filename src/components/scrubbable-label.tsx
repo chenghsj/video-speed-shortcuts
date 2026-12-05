@@ -50,7 +50,7 @@ export const ScrubbableLabel = ({
   max: number
   step: number
   onChange: (value: number) => void
-  onCommit: (value: number) => void
+  onCommit?: (value: number) => void
   className?: string
   children: React.ReactNode
 }) => {
@@ -63,7 +63,7 @@ export const ScrubbableLabel = ({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
-    if (drag.moved) onCommit(drag.lastValue)
+    if (drag.moved) onCommit?.(drag.lastValue)
     dragRef.current = null
   }
 

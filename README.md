@@ -20,10 +20,12 @@ A Manifest V3 browser extension that controls standard HTML5 video elements with
 - Increase speed with `Shift + >` (`Shift + .`); hold to keep increasing.
 - Decrease speed with `Shift + <` (`Shift + ,`); hold to keep decreasing.
 - Reset speed with `Shift + /`.
-- Jump directly to a configurable preferred speed with `Shift + "`.
+- Jump directly to your preferred speed with `Shift + "`. To add more speeds, open **Settings → General → Shortcuts → Preferred speeds → Add**, enter a multiplier, and optionally record a key. Each added speed has its own shortcuts and enable switch.
+- In the shortcut editor, focus a recording field and press a key combination. Choose **Add shortcut** for another way to trigger the same action. Each action accepts up to three shortcuts. **Save** applies the full set.
+- To record a media key, focus the shortcut field and press the key. For example, assign **Next track** to 2× and **Previous track** to 1.25×. Recording works when the browser delivers the key to the field. During playback, bindings also work with supported Media Session controls on video pages. The browser selects the active media session. Modifier combinations require a keyboard event. After installing, reload already-open video pages to enable Media Session controls there. After an update, the popup offers to reload tabs still running the previous shortcuts.
 - Enable or disable individual shortcut actions, record custom keys, and configure speed range, step, target speed, hold speed, and hold delay. Global and per-site target speeds share the configured minimum but may exceed the step-adjustment maximum, up to 4×.
 - Use the popup for quick enable/disable controls, indicator visibility, language, and theme.
-- Configure per-site rules that can disable shortcuts or override the preferred speed and action hints.
+- Under **Settings → Sites**, the first switch (**Apply rule**) pauses or resumes the entire rule. Pausing keeps its settings and lets the next matching parent rule or your general settings apply. The **Shortcuts** switch controls whether shortcuts work on that site while its rule is active. Each row previews the shortcuts and their speeds. Expand a row to see more, or use the pencil in **Preferred speeds** to edit its multipliers. Leave a field blank to follow its general speed.
 - Detect the interface language automatically, or choose English, Traditional Chinese, Simplified Chinese, Japanese, or Korean; choose System, Light, or Dark theme.
 - Extension names, descriptions, and toolbar tooltips support the same five languages and follow the browser language, with English as the fallback.
 - Select the playing or most visible video when a page contains multiple videos.
@@ -142,6 +144,10 @@ Video Speed Shortcuts does not collect or transmit personal, browsing, technical
 - `storage` stores playback settings, shortcuts, language, theme, and site rules in browser-managed synchronized storage.
 - `scripting` activates the content script in already-open web tabs when the extension is first installed.
 - `<all_urls>` lets playback shortcuts work on standard HTML5 videos across websites and inside permitted frames.
+
+On upgrade, the new version imports existing shortcuts and site rules. Versions 0.4.0 and later synchronize their settings separately from older releases. Once migrated, edits on an older device stay with that version. Large settings are compressed and split across sync items as needed. JSON backups retain their original format.
+
+If only part of a settings update has arrived, the popup and settings page wait for the remaining data. After 10 seconds you can keep waiting or choose **Replace incomplete settings**. The extension keeps a local recovery copy and uses the latest complete settings available on that device. If there is no complete copy, it restores the defaults and keeps the synced on/off setting if it has already arrived.
 
 The extension uses shared shadcn-style UI primitives in `src/components/ui` for both the popup and options page. Settings are synchronized through `chrome.storage.sync`, including the selected locale and theme.
 

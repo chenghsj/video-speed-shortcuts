@@ -1,8 +1,8 @@
-import { Check, CircleOff, Gauge, Keyboard, Loader2, Palette, RotateCcw, Settings2, Star } from 'lucide-react'
+import { Check, CircleOff, Gauge, Keyboard, Loader2, Palette, RotateCcw, Settings2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { GitHubIcon } from '../components/github-icon'
-import { KeyboardShortcut } from '../components/keyboard-shortcut'
+import { ExtensionLinks } from '../components/extension-links'
+import { SettingsLoading } from '../components/settings-loading'
 import { ScrubbableLabel } from '../components/scrubbable-label'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -11,33 +11,28 @@ import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Separator } from '../components/ui/separator'
 import { Switch } from '../components/ui/switch'
-import type { TranslationKey } from '../shared/i18n'
-import { EXTERNAL_LINKS, getRatingUrl } from '../shared/external-links'
 import { NUMERIC_SETTING_CONSTRAINTS, resolveNumericDraft } from '../shared/numeric-settings'
-import { isSiteBlocked } from '../shared/site-matching'
+import { listShortcuts } from '../shared/shortcuts'
+import { setShortcutsEnabled } from '../shared/settings-storage'
+import { getSettings } from '../shared/settings'
+import { resolveSitePreferences } from '../shared/site-matching'
+import { needsTabReload } from '../shared/tab-update'
 import { useSettings } from '../shared/use-settings'
 import { useLocalizedAppearance } from '../shared/use-localized-appearance'
 import type { Locale, Theme } from '../shared/types'
 import {
-  addBlockedSite,
   getCurrentSiteHost,
   getSiteRuleHost,
-  undoBlockedSite,
+  SiteRuleScopeChanged,
   type BlockSiteUndo,
 } from './current-site'
+import { sendPopupEdit, type PopupChanges } from './settings-message'
+import { PopupShortcutList } from './shortcut-list'
 import { PopupSelect } from './popup-select'
 import '../styles.css'
 
 document.body.className = 'popup-page'
 document.documentElement.classList.add('popup-page-root')
-
-const SHORTCUT_COPY: Array<{ action: 'holdSpeed' | 'toggleTargetSpeed' | 'speedUp' | 'speedDown' | 'speedReset'; title: TranslationKey }> = [
-  { action: 'holdSpeed', title: 'holdSpeedTitle' },
-  { action: 'toggleTargetSpeed', title: 'toggleTargetSpeedTitle' },
-  { action: 'speedUp', title: 'speedUpTitle' },
-  { action: 'speedDown', title: 'speedDownTitle' },
-  { action: 'speedReset', title: 'speedResetTitle' },
-]
 
 const NumericSetting = ({
   id,
@@ -98,11 +93,13 @@ const NumericSetting = ({
 }
 
 const App = () => {
-  const { settings, isLoading, updateSettings } = useSettings()
+  const { settings, isLoading, syncPending } = useSettings()
   const [currentSiteHost, setCurrentSiteHost] = useState<string | null | undefined>()
   const [siteUndo, setSiteUndo] = useState<BlockSiteUndo | null>(null)
   const [isUpdatingSite, setIsUpdatingSite] = useState(false)
-  const [siteUpdateFailed, setSiteUpdateFailed] = useState(false)
+  const [siteError, setSiteError] = useState<'siteScopeChanged' | 'saveFailed' | null>(null)
+  const [settingsUpdateFailed, setSettingsUpdateFailed] = useState(false)
+  const [staleTabId, setStaleTabId] = useState<number | null>(null)
 
   const { t, localeOptions, themeOptions } = useLocalizedAppearance(
     settings.locale,
@@ -113,8 +110,13 @@ const App = () => {
     let active = true
 
     void chrome.tabs.query({ active: true, currentWindow: true })
-      .then(([tab]) => {
-        if (active) setCurrentSiteHost(getCurrentSiteHost(tab?.url))
+      .then(async ([tab]) => {
+        if (!active) return
+        const host = getCurrentSiteHost(tab?.url)
+        setCurrentSiteHost(host)
+        if (tab?.id !== undefined && await needsTabReload(tab.id).catch(() => false) && active) {
+          setStaleTabId(tab.id)
+        }
       })
       .catch(() => {
         if (active) setCurrentSiteHost(null)
@@ -128,26 +130,29 @@ const App = () => {
   const currentSiteRuleHost = currentSiteHost
     ? getSiteRuleHost(currentSiteHost, settings.siteRules)
     : null
-  const currentSiteIsBlocked = currentSiteHost
-    ? isSiteBlocked(currentSiteHost, settings.siteRules)
-    : false
+  const { blocked: currentSiteIsBlocked, ...sitePreferences } = resolveSitePreferences(
+    currentSiteHost ?? '', settings.siteRules, settings
+  )
+
+  const updateSettings = (changes: PopupChanges) => {
+    setSettingsUpdateFailed(false)
+    return sendPopupEdit({ kind: 'settings', changes }).catch(() => setSettingsUpdateFailed(true))
+  }
 
   const handleBlockCurrentSite = async () => {
-    if (!currentSiteRuleHost || currentSiteIsBlocked || isUpdatingSite) return
-
-    const result = addBlockedSite(settings.siteRules, currentSiteRuleHost)
-    if (!result.undo) return
+    if (!currentSiteHost || !currentSiteRuleHost || currentSiteIsBlocked || isUpdatingSite) return
 
     setIsUpdatingSite(true)
-    setSiteUpdateFailed(false)
+    setSiteError(null)
     try {
-      await updateSettings(current => ({
-        ...current,
-        siteRules: addBlockedSite(current.siteRules, currentSiteRuleHost).siteRules,
-      }))
-      setSiteUndo(result.undo)
-    } catch {
-      setSiteUpdateFailed(true)
+      setSiteUndo(await sendPopupEdit({ kind: 'block', tabHost: currentSiteHost, shownHost: currentSiteRuleHost }))
+    } catch (error) {
+      if (error instanceof SiteRuleScopeChanged) {
+        setSiteError('siteScopeChanged')
+        await getSettings().catch(() => setSiteError('saveFailed'))
+      } else {
+        setSiteError('saveFailed')
+      }
     } finally {
       setIsUpdatingSite(false)
     }
@@ -157,22 +162,19 @@ const App = () => {
     if (!siteUndo || isUpdatingSite) return
 
     setIsUpdatingSite(true)
-    setSiteUpdateFailed(false)
+    setSiteError(null)
     try {
-      await updateSettings(current => ({
-        ...current,
-        siteRules: undoBlockedSite(current.siteRules, siteUndo),
-      }))
+      await sendPopupEdit({ kind: 'undo', undo: siteUndo })
       setSiteUndo(null)
     } catch {
-      setSiteUpdateFailed(true)
+      setSiteError('saveFailed')
     } finally {
       setIsUpdatingSite(false)
     }
   }
 
-  if (isLoading) {
-    return <div className="grid min-h-[420px] place-items-center text-sm text-muted-foreground" role="status" aria-live="polite">{t('loading')}</div>
+  if (isLoading || syncPending) {
+    return <SettingsLoading className="min-h-[420px]" t={t} onRecover={() => sendPopupEdit({ kind: 'recover' })} />
   }
 
   return (
@@ -209,13 +211,25 @@ const App = () => {
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('popupHint')}</p>
               </div>
             </div>
-            <Switch checked={settings.enabled} onCheckedChange={checked => void updateSettings({ enabled: checked })} aria-label={t('enabled')} />
+            <Switch checked={settings.enabled} onCheckedChange={checked => {
+              setSettingsUpdateFailed(false)
+              void setShortcutsEnabled(checked).catch(() => setSettingsUpdateFailed(true))
+            }} aria-label={t('enabled')} />
           </div>
           <Badge variant={settings.enabled ? 'success' : 'secondary'} className="mt-2.5 gap-1">
             <span className="size-1.5 rounded-full bg-current" />
             {settings.enabled ? t('active') : t('inactive')}
           </Badge>
           <Separator className="my-2.5" />
+          {staleTabId !== null && (
+            <div className="mb-2 grid gap-1.5 rounded-md border p-2">
+              <p className="text-xs">{t('reloadAfterUpdate')}</p>
+              <Button variant="outline" size="sm" onClick={async () => {
+                await chrome.tabs.reload(staleTabId)
+                setStaleTabId(null)
+              }}>{t('reloadTab')}</Button>
+            </div>
+          )}
           {siteUndo ? (
             <div className="flex items-center justify-between gap-2 rounded-lg bg-primary/10 px-2.5 py-2 text-primary" role="status">
               <div className="flex min-w-0 items-center gap-2">
@@ -263,8 +277,8 @@ const App = () => {
           {!settings.enabled && currentSiteHost && (
             <p className="mt-1.5 text-[11px] text-muted-foreground">{t('siteRulePending')}</p>
           )}
-          {siteUpdateFailed && (
-            <p className="mt-1.5 text-[11px] text-destructive" role="alert">{t('saveFailed')}</p>
+          {(settingsUpdateFailed || siteError) && (
+            <p className="mt-1.5 text-[11px] text-destructive" role="alert">{t(siteError ?? 'saveFailed')}</p>
           )}
         </CardContent>
       </Card>
@@ -276,21 +290,8 @@ const App = () => {
             {t('keyboardShortcuts')}
           </CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-0.5 p-2.5 pt-0">
-          {SHORTCUT_COPY.map(({ action, title }) => (
-            <div
-              key={action}
-              className={`flex items-center justify-between gap-2 rounded-md px-1 py-1 ${
-                settings.shortcutEnabled[action] ? '' : 'opacity-45'
-              }`}
-            >
-              <span className="truncate text-xs font-medium">{t(title)}</span>
-              <KeyboardShortcut
-                binding={settings.bindings[action]}
-                className="shrink-0"
-              />
-            </div>
-          ))}
+        <CardContent className="p-2.5 pt-0">
+          <PopupShortcutList t={t} shortcuts={listShortcuts({ ...settings, ...sitePreferences })} />
         </CardContent>
       </Card>
 
@@ -304,7 +305,7 @@ const App = () => {
         <CardContent className="space-y-2.5 p-2.5 pt-0">
           <div>
             <p className="mb-1.5 text-[11px] font-semibold text-muted-foreground">{t('speedRange')}</p>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               <NumericSetting
                 id="popup-minimum-speed"
                 label={t('minimumSpeed')}
@@ -325,15 +326,6 @@ const App = () => {
                 value={settings.speedStep}
                 {...NUMERIC_SETTING_CONSTRAINTS.speedStep}
                 onCommit={value => void updateSettings({ speedStep: value })}
-              />
-              <NumericSetting
-                id="popup-target-speed"
-                label={t('targetSpeed')}
-                value={settings.targetSpeed}
-                min={settings.minimumSpeed}
-                max={NUMERIC_SETTING_CONSTRAINTS.targetSpeed.max}
-                step={NUMERIC_SETTING_CONSTRAINTS.targetSpeed.step}
-                onCommit={value => void updateSettings({ targetSpeed: value })}
               />
             </div>
           </div>
@@ -401,27 +393,8 @@ const App = () => {
         </CardContent>
       </Card>
 
-      <footer className="mt-2 grid grid-cols-2 gap-1.5 border-t px-1 pt-2">
-        <a
-          href={EXTERNAL_LINKS.githubRepository}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={t('githubRepositoryAriaLabel')}
-          className="inline-flex h-8 min-w-0 items-center justify-center gap-2 rounded-md border border-input bg-background px-2.5 text-xs font-semibold shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        >
-          <GitHubIcon className="size-3.5 shrink-0" />
-          <span className="truncate">{t('githubRepository')}</span>
-        </a>
-        <a
-          href={getRatingUrl()}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={t('rateExtensionAriaLabel')}
-          className="inline-flex h-8 min-w-0 items-center justify-center gap-2 rounded-md border border-input bg-background px-2.5 text-xs font-semibold shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        >
-          <Star aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="truncate">{t('rateExtension')}</span>
-        </a>
+      <footer className="mt-2 flex items-center justify-center gap-2 border-t px-1 pt-2">
+        <ExtensionLinks t={t} tooltipSide="top" />
       </footer>
 
     </div>

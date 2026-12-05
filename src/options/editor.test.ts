@@ -1,8 +1,41 @@
+import { DEFAULT_BINDINGS } from '../shared/keys'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../shared/settings'
-import { createEditorState, reduceEditor } from './editor'
+import { appendSiteRules, createEditorState, recordingErrors, reduceEditor } from './editor'
 
 describe('settings editor workflow', () => {
+  it('adds preferred speeds only on save and checks conflicts in both directions', () => {
+    const id = 'preferred-speed:lecture'
+    const binding = { ...DEFAULT_BINDINGS.speedUp, code: 'KeyQ', key: 'Q' }
+    const draft = reduceEditor(createEditorState(), { type: 'add-preferred-speed', id }).state
+    const invalid = reduceEditor(draft, { type: 'set-recording-speed', value: '4.5' }).state
+    expect(reduceEditor(invalid, { type: 'save-recording' }).effect).toBeUndefined()
+    expect(reduceEditor(draft, { type: 'cancel-recording' }).state.settings.preferredSpeeds).toEqual([])
+
+    const speed = reduceEditor(draft, { type: 'set-recording-speed', value: '3.25' }).state
+    const taken = reduceEditor(speed, { type: 'capture-bindings', bindings: DEFAULT_SETTINGS.bindings.holdSpeed }).state
+    expect(recordingErrors(taken)).toEqual(['holdSpeed'])
+    expect(reduceEditor(taken, { type: 'save-recording' }).effect).toBeUndefined()
+    const captured = reduceEditor(taken, { type: 'capture-bindings', bindings: [binding] }).state
+    const saved = reduceEditor(captured, { type: 'save-recording' }).state
+    expect(saved.settings.preferredSpeeds).toEqual([{ id, bindings: [binding], speed: 3.25, enabled: true }])
+
+    const disabled = reduceEditor(saved, { type: 'toggle-shortcut', id, enabled: false }).state
+    for (const event of [
+      { type: 'start-recording', action: 'speedUp' },
+      { type: 'add-preferred-speed', id: 'preferred-speed:second' },
+    ] as const) {
+      const other = reduceEditor(disabled, event).state
+      expect(recordingErrors(reduceEditor(other, { type: 'capture-bindings', bindings: [binding] }).state)).toEqual([id])
+    }
+    const editing = reduceEditor(disabled, { type: 'start-recording', action: id }).state
+    const unbound = reduceEditor(editing, { type: 'capture-bindings', bindings: [null] }).state
+    const edited = reduceEditor(unbound, { type: 'save-recording' }).state
+    expect(edited.settings.preferredSpeeds).toEqual([{ id, bindings: [], speed: 3.25, enabled: false }])
+    expect(reduceEditor(edited, { type: 'remove-preferred-speed', id }).state.settings.preferredSpeeds).toEqual([])
+    expect(reduceEditor(edited, { type: 'reset-section', section: 'shortcuts' }).state.settings.preferredSpeeds).toEqual([])
+  })
+
   it('commits normalized numeric drafts and rejects non-numeric drafts locally', () => {
     const state = createEditorState()
     const invalid = reduceEditor(
@@ -39,13 +72,11 @@ describe('settings editor workflow', () => {
       minimumSpeed: 0.5,
       maximumSpeed: 2,
     })
-    const committed = reduceEditor(
-      reduceEditor(state, { type: 'set-number-draft', id: 'targetSpeed', value: '3' }).state,
-      { type: 'commit-number', id: 'targetSpeed' }
-    )
+    const editing = reduceEditor(state, { type: 'start-recording', action: 'toggleTargetSpeed' }).state
+    const draft = reduceEditor(editing, { type: 'set-recording-speed', value: '3' }).state
+    const committed = reduceEditor(draft, { type: 'save-recording' })
 
     expect(committed.state.settings.targetSpeed).toBe(3)
-    expect(committed.state.draftNumbers.targetSpeed).toBe('3')
   })
 
   it('keeps shortcut captures as a draft until explicitly saved', () => {
@@ -56,22 +87,22 @@ describe('settings editor workflow', () => {
     expect(state.recordingDraft).toEqual(DEFAULT_SETTINGS.bindings.speedUp)
 
     const targetConflict = reduceEditor(state, {
-      type: 'capture-binding',
-      binding: DEFAULT_SETTINGS.bindings.toggleTargetSpeed,
+      type: 'capture-bindings',
+      bindings: DEFAULT_SETTINGS.bindings.toggleTargetSpeed,
     })
 
     expect(targetConflict.state.recordingAction).toBe('speedUp')
     expect(targetConflict.state.recordingDraft).toEqual(DEFAULT_SETTINGS.bindings.toggleTargetSpeed)
-    expect(targetConflict.state.shortcutConflict).toBe('toggleTargetSpeed')
+    expect(recordingErrors(targetConflict.state)).toEqual(['toggleTargetSpeed'])
 
     const conflict = reduceEditor(state, {
-      type: 'capture-binding',
-      binding: DEFAULT_SETTINGS.bindings.speedDown,
+      type: 'capture-bindings',
+      bindings: DEFAULT_SETTINGS.bindings.speedDown,
     })
 
     expect(conflict.state.recordingAction).toBe('speedUp')
     expect(conflict.state.recordingDraft).toEqual(DEFAULT_SETTINGS.bindings.speedDown)
-    expect(conflict.state.shortcutConflict).toBe('speedDown')
+    expect(recordingErrors(conflict.state)).toEqual(['speedDown'])
     expect(conflict.effect).toBeUndefined()
 
     const blockedSave = reduceEditor(conflict.state, {
@@ -81,24 +112,24 @@ describe('settings editor workflow', () => {
     expect(blockedSave.effect).toBeUndefined()
 
     const binding = {
-      ...DEFAULT_SETTINGS.bindings.speedUp,
+      ...DEFAULT_BINDINGS.speedUp,
       code: 'KeyS',
       key: 's',
     }
     const captured = reduceEditor(conflict.state, {
-      type: 'capture-binding',
-      binding,
+      type: 'capture-bindings',
+      bindings: [binding],
     })
     expect(captured.state.recordingAction).toBe('speedUp')
-    expect(captured.state.recordingDraft).toEqual(binding)
-    expect(captured.state.shortcutConflict).toBeNull()
+    expect(captured.state.recordingDraft).toEqual([binding])
+    expect(recordingErrors(captured.state).filter(Boolean)).toEqual([])
     expect(captured.state.settings.bindings.speedUp).toEqual(DEFAULT_SETTINGS.bindings.speedUp)
     expect(captured.effect).toBeUndefined()
 
     const saved = reduceEditor(captured.state, { type: 'save-recording' })
     expect(saved.state.recordingAction).toBe('speedUp')
-    expect(saved.state.recordingDraft).toEqual(binding)
-    expect(saved.state.settings.bindings.speedUp).toEqual(binding)
+    expect(saved.state.recordingDraft).toEqual([binding])
+    expect(saved.state.settings.bindings.speedUp).toEqual([binding])
     expect(saved.effect?.type).toBe('save')
 
     const completed = reduceEditor(saved.state, {
@@ -106,7 +137,7 @@ describe('settings editor workflow', () => {
       recording: saved.effect?.recording,
     })
     expect(completed.state.recordingAction).toBeNull()
-    expect(completed.state.recordingDraft).toBeNull()
+    expect(completed.state.recordingDraft).toEqual([])
   })
 
   it('restores or cancels a shortcut recording draft without saving', () => {
@@ -115,25 +146,25 @@ describe('settings editor workflow', () => {
       action: 'speedUp',
     }).state
     const changed = reduceEditor(recording, {
-      type: 'capture-binding',
-      binding: { ...DEFAULT_SETTINGS.bindings.speedUp, code: 'KeyS', key: 's' },
+      type: 'capture-bindings',
+      bindings: [{ ...DEFAULT_BINDINGS.speedUp, code: 'KeyS', key: 's' }],
     }).state
 
     const restored = reduceEditor(changed, { type: 'restore-recording' })
     expect(restored.state.recordingDraft).toEqual(DEFAULT_SETTINGS.bindings.speedUp)
-    expect(restored.state.shortcutConflict).toBeNull()
+    expect(recordingErrors(restored.state).filter(Boolean)).toEqual([])
     expect(restored.effect).toBeUndefined()
 
     const cancelled = reduceEditor(changed, { type: 'cancel-recording' })
     expect(cancelled.state.recordingAction).toBeNull()
-    expect(cancelled.state.recordingDraft).toBeNull()
+    expect(cancelled.state.recordingDraft).toEqual([])
     expect(cancelled.state.settings.bindings.speedUp).toEqual(DEFAULT_SETTINGS.bindings.speedUp)
     expect(cancelled.effect).toBeUndefined()
   })
 
   it('adopts a synced binding when the recording draft is untouched', () => {
     const syncedBinding = {
-      ...DEFAULT_SETTINGS.bindings.speedUp,
+      ...DEFAULT_BINDINGS.speedUp,
       code: 'KeyS',
       key: 's',
     }
@@ -148,20 +179,20 @@ describe('settings editor workflow', () => {
         ...recording.settings,
         bindings: {
           ...recording.settings.bindings,
-          speedUp: syncedBinding,
+          speedUp: [syncedBinding],
         },
       },
     }).state
 
-    expect(synced.recordingDraft).toEqual(syncedBinding)
+    expect(synced.recordingDraft).toEqual([syncedBinding])
 
     const saved = reduceEditor(synced, { type: 'save-recording' })
-    expect(saved.state.settings.bindings.speedUp).toEqual(syncedBinding)
+    expect(saved.state.settings.bindings.speedUp).toEqual([syncedBinding])
   })
 
   it('preserves an edited recording draft when the same binding syncs externally', () => {
     const draft = {
-      ...DEFAULT_SETTINGS.bindings.speedUp,
+      ...DEFAULT_BINDINGS.speedUp,
       code: 'KeyD',
       key: 'd',
     }
@@ -170,8 +201,8 @@ describe('settings editor workflow', () => {
       action: 'speedUp',
     }).state
     const captured = reduceEditor(recording, {
-      type: 'capture-binding',
-      binding: draft,
+      type: 'capture-bindings',
+      bindings: [draft],
     }).state
 
     const synced = reduceEditor(captured, {
@@ -180,21 +211,21 @@ describe('settings editor workflow', () => {
         ...captured.settings,
         bindings: {
           ...captured.settings.bindings,
-          speedUp: {
-            ...DEFAULT_SETTINGS.bindings.speedUp,
+          speedUp: [{
+            ...DEFAULT_BINDINGS.speedUp,
             code: 'KeyS',
             key: 's',
-          },
+          }],
         },
       },
     }).state
 
-    expect(synced.recordingDraft).toEqual(draft)
+    expect(synced.recordingDraft).toEqual([draft])
   })
 
   it('rechecks a recording draft against the latest settings before saving', () => {
     const draft = {
-      ...DEFAULT_SETTINGS.bindings.speedUp,
+      ...DEFAULT_BINDINGS.speedUp,
       code: 'KeyS',
       key: 's',
     }
@@ -203,8 +234,8 @@ describe('settings editor workflow', () => {
       action: 'speedUp',
     }).state
     const captured = reduceEditor(recording, {
-      type: 'capture-binding',
-      binding: draft,
+      type: 'capture-bindings',
+      bindings: [draft],
     }).state
     const externallyChanged = reduceEditor(captured, {
       type: 'settings-changed',
@@ -212,18 +243,18 @@ describe('settings editor workflow', () => {
         ...captured.settings,
         bindings: {
           ...captured.settings.bindings,
-          speedDown: draft,
+          speedDown: [draft],
         },
       },
     }).state
 
-    expect(externallyChanged.shortcutConflict).toBe('speedDown')
+    expect(recordingErrors(externallyChanged)).toEqual(['speedDown'])
 
     const saved = reduceEditor(externallyChanged, { type: 'save-recording' })
 
     expect(saved.state.recordingAction).toBe('speedUp')
-    expect(saved.state.recordingDraft).toEqual(draft)
-    expect(saved.state.shortcutConflict).toBe('speedDown')
+    expect(saved.state.recordingDraft).toEqual([draft])
+    expect(recordingErrors(saved.state)).toEqual(['speedDown'])
     expect(saved.state.settings.bindings.speedUp).toEqual(DEFAULT_SETTINGS.bindings.speedUp)
     expect(saved.effect).toBeUndefined()
   })
@@ -234,8 +265,8 @@ describe('settings editor workflow', () => {
       action: 'speedUp',
     }).state
     const conflicting = reduceEditor(recording, {
-      type: 'capture-binding',
-      binding: DEFAULT_SETTINGS.bindings.speedDown,
+      type: 'capture-bindings',
+      bindings: DEFAULT_SETTINGS.bindings.speedDown,
     }).state
 
     const externallyChanged = reduceEditor(conflicting, {
@@ -244,65 +275,35 @@ describe('settings editor workflow', () => {
         ...conflicting.settings,
         bindings: {
           ...conflicting.settings.bindings,
-          speedDown: {
-            ...DEFAULT_SETTINGS.bindings.speedDown,
+          speedDown: [{
+            ...DEFAULT_BINDINGS.speedDown,
             code: 'KeyD',
             key: 'd',
-          },
+          }],
         },
       },
     }).state
 
-    expect(externallyChanged.shortcutConflict).toBeNull()
+    expect(recordingErrors(externallyChanged).filter(Boolean)).toEqual([])
   })
 
   it('owns site-scope validation, duplicate detection, and mutations', () => {
-    const invalid = reduceEditor(createEditorState(), { type: 'add-site-rules' })
-    expect(invalid.state.siteRulesError).toEqual({ key: 'invalid', line: 1 })
+    const rule = { enabled: false, targetSpeed: null, showIndicator: null }
+    expect(() => appendSiteRules([], '', rule)).toThrow(expect.objectContaining({ key: 'invalid', line: 1 }))
+    const added = appendSiteRules([], 'https://YouTube.com/watch?v=1', rule)
+    expect(added).toEqual([{ ...rule, host: 'youtube.com' }])
+    for (const [rules, text, key, line] of [
+      [added, 'youtube.com', 'duplicate', 1],
+      [[], 'youtube.com\nhttps://youtube.com/watch', 'duplicate', 2],
+      [[], 'youtube.com\nnot-a-domain', 'invalid', 2],
+    ] as const) {
+      expect(() => appendSiteRules([...rules], text, rule)).toThrow(expect.objectContaining({ key, line }))
+    }
+    const siteRules = appendSiteRules([], 'youtube.com\nhttps://Example.com/watch\n', rule)
+    expect(siteRules).toEqual([{ ...rule, host: 'youtube.com' }, { ...rule, host: 'example.com' }])
+    const multiple = createEditorState({ ...DEFAULT_SETTINGS, siteRules })
 
-    const withDraft = reduceEditor(createEditorState(), {
-      type: 'set-site-rules-draft',
-      value: 'https://YouTube.com/watch?v=1',
-    }).state
-    const added = reduceEditor(withDraft, { type: 'add-site-rules' })
-    expect(added.state.settings.siteRules).toEqual([
-      { host: 'youtube.com', enabled: false, targetSpeed: null, showIndicator: null },
-    ])
-    expect(added.state.siteRulesDraft).toBe('https://YouTube.com/watch?v=1')
-    expect(added.effect?.siteRulesDraft).toBe('https://YouTube.com/watch?v=1')
-    expect(reduceEditor(added.state, {
-      type: 'save-succeeded',
-      siteRulesDraft: added.effect?.siteRulesDraft,
-    }).state.siteRulesDraft).toBe('')
-
-    const duplicate = reduceEditor(
-      reduceEditor(added.state, { type: 'set-site-rules-draft', value: 'youtube.com' }).state,
-      { type: 'add-site-rules' }
-    )
-    expect(duplicate.state.siteRulesError).toEqual({ key: 'duplicate', line: 1 })
-
-    const duplicateWithinDraft = reduceEditor(
-      reduceEditor(createEditorState(), {
-        type: 'set-site-rules-draft',
-        value: 'youtube.com\nhttps://youtube.com/watch',
-      }).state,
-      { type: 'add-site-rules' }
-    )
-    expect(duplicateWithinDraft.state.siteRulesError).toEqual({ key: 'duplicate', line: 2 })
-    expect(duplicateWithinDraft.state.settings.siteRules).toEqual([])
-
-    const multipleDrafts = reduceEditor(createEditorState(), {
-      type: 'set-site-rules-draft',
-      value: 'youtube.com\nhttps://Example.com/watch\n',
-    }).state
-    const multiple = reduceEditor(multipleDrafts, { type: 'add-site-rules' })
-    expect(multiple.state.settings.siteRules).toEqual([
-      { host: 'youtube.com', enabled: false, targetSpeed: null, showIndicator: null },
-      { host: 'example.com', enabled: false, targetSpeed: null, showIndicator: null },
-    ])
-    expect(multiple.effect?.type).toBe('save')
-
-    const customized = reduceEditor(multiple.state, {
+    const customized = reduceEditor(multiple, {
       type: 'patch-site-rule',
       host: 'youtube.com',
       changes: { enabled: false, targetSpeed: 1.5, showIndicator: false },
@@ -325,35 +326,10 @@ describe('settings editor workflow', () => {
     ])
     expect(batchEdited.effect).toEqual({ type: 'save', settings: batchEdited.state.settings })
 
-    const configured = reduceEditor(
-      reduceEditor(createEditorState(), {
-        type: 'set-site-rules-draft',
-        value: 'video.example.com',
-      }).state,
-      {
-        type: 'add-site-rules',
-        rule: { enabled: true, targetSpeed: 1.5, showIndicator: false },
-      }
-    )
-    expect(configured.state.settings.siteRules).toEqual([{
-      host: 'video.example.com',
-      enabled: true,
-      targetSpeed: 1.5,
-      showIndicator: false,
-    }])
+    const custom = { enabled: true, targetSpeed: 1.5, showIndicator: false }
+    expect(appendSiteRules([], 'video.example.com', custom)).toEqual([{ ...custom, host: 'video.example.com' }])
 
-    const partiallyInvalid = reduceEditor(
-      reduceEditor(createEditorState(), {
-        type: 'set-site-rules-draft',
-        value: 'youtube.com\nnot-a-domain',
-      }).state,
-      { type: 'add-site-rules' }
-    )
-    expect(partiallyInvalid.state.siteRulesError).toEqual({ key: 'invalid', line: 2 })
-    expect(partiallyInvalid.state.settings.siteRules).toEqual([])
-    expect(partiallyInvalid.effect).toBeUndefined()
-
-    const removed = reduceEditor(multiple.state, {
+    const removed = reduceEditor(multiple, {
       type: 'remove-site-rules',
       hosts: ['youtube.com', 'example.com'],
     })
@@ -367,23 +343,9 @@ describe('settings editor workflow', () => {
     expect(reduceEditor(failed.state, { type: 'save-succeeded' }).state.statusKey).toBe('autoSave')
   })
 
-  it('keeps a submitted site-rule draft available when saving fails', () => {
-    const draft = 'youtube.com\nexample.com'
-    const withDraft = reduceEditor(createEditorState(), {
-      type: 'set-site-rules-draft',
-      value: draft,
-    }).state
-
-    const submitted = reduceEditor(withDraft, { type: 'add-site-rules' })
-    const failed = reduceEditor(submitted.state, { type: 'save-failed' })
-
-    expect(failed.state.siteRulesDraft).toBe(draft)
-    expect(failed.state.statusKey).toBe('saveFailed')
-  })
-
   it('keeps a submitted shortcut draft available when saving fails', () => {
     const binding = {
-      ...DEFAULT_SETTINGS.bindings.speedUp,
+      ...DEFAULT_BINDINGS.speedUp,
       code: 'KeyS',
       key: 's',
     }
@@ -392,15 +354,15 @@ describe('settings editor workflow', () => {
       action: 'speedUp',
     }).state
     const captured = reduceEditor(recording, {
-      type: 'capture-binding',
-      binding,
+      type: 'capture-bindings',
+      bindings: [binding],
     }).state
     const submitted = reduceEditor(captured, { type: 'save-recording' })
 
     const failed = reduceEditor(submitted.state, { type: 'save-failed' })
 
     expect(failed.state.recordingAction).toBe('speedUp')
-    expect(failed.state.recordingDraft).toEqual(binding)
+    expect(failed.state.recordingDraft).toEqual([binding])
     expect(failed.state.statusKey).toBe('saveFailed')
   })
 
@@ -440,7 +402,7 @@ describe('settings editor workflow', () => {
       theme: 'dark',
       bindings: {
         ...DEFAULT_SETTINGS.bindings,
-        speedUp: { ...DEFAULT_SETTINGS.bindings.speedUp, code: 'KeyS', key: 's' },
+        speedUp: [{ ...DEFAULT_BINDINGS.speedUp, code: 'KeyS', key: 's' }],
       },
       shortcutEnabled: {
         ...DEFAULT_SETTINGS.shortcutEnabled,
@@ -456,7 +418,6 @@ describe('settings editor workflow', () => {
       minimumSpeed: DEFAULT_SETTINGS.minimumSpeed,
       maximumSpeed: DEFAULT_SETTINGS.maximumSpeed,
       speedStep: DEFAULT_SETTINGS.speedStep,
-      targetSpeed: DEFAULT_SETTINGS.targetSpeed,
       holdSpeed: DEFAULT_SETTINGS.holdSpeed,
       holdDelayMs: DEFAULT_SETTINGS.holdDelayMs,
       showIndicator: false,
@@ -476,7 +437,7 @@ describe('settings editor workflow', () => {
     }).state
     const shortcuts = reduceEditor(recording, { type: 'reset-section', section: 'shortcuts' })
     expect(shortcuts.state.recordingAction).toBeNull()
-    expect(shortcuts.state.recordingDraft).toBeNull()
+    expect(shortcuts.state.recordingDraft).toEqual([])
     expect(shortcuts.state.settings.bindings).toEqual(DEFAULT_SETTINGS.bindings)
     expect(shortcuts.state.settings.shortcutEnabled).toEqual(DEFAULT_SETTINGS.shortcutEnabled)
   })
@@ -486,16 +447,16 @@ describe('settings editor workflow', () => {
       ...DEFAULT_SETTINGS,
       bindings: {
         ...DEFAULT_SETTINGS.bindings,
-        speedUp: {
-          ...DEFAULT_SETTINGS.bindings.speedUp,
+        speedUp: [{
+          ...DEFAULT_BINDINGS.speedUp,
           code: 'KeyS',
           key: 's',
-        },
-        speedDown: {
-          ...DEFAULT_SETTINGS.bindings.speedDown,
+        }],
+        speedDown: [{
+          ...DEFAULT_BINDINGS.speedDown,
           code: 'KeyD',
           key: 'd',
-        },
+        }],
       },
       shortcutEnabled: {
         ...DEFAULT_SETTINGS.shortcutEnabled,
@@ -524,11 +485,11 @@ describe('settings editor workflow', () => {
       ...DEFAULT_SETTINGS,
       bindings: {
         ...DEFAULT_SETTINGS.bindings,
-        speedUp: {
-          ...DEFAULT_SETTINGS.bindings.speedUp,
+        speedUp: [{
+          ...DEFAULT_BINDINGS.speedUp,
           code: 'KeyS',
           key: 's',
-        },
+        }],
         speedDown: structuredClone(DEFAULT_SETTINGS.bindings.speedUp),
       },
     })
@@ -541,7 +502,7 @@ describe('settings editor workflow', () => {
     expect(restored.state.settings).toBe(customized.settings)
     expect(restored.state.recordingAction).toBe('speedUp')
     expect(restored.state.recordingDraft).toEqual(DEFAULT_SETTINGS.bindings.speedUp)
-    expect(restored.state.shortcutConflict).toBe('speedDown')
+    expect(recordingErrors(restored.state)).toEqual(['speedDown'])
     expect(restored.effect).toBeUndefined()
   })
 
@@ -550,11 +511,11 @@ describe('settings editor workflow', () => {
       ...DEFAULT_SETTINGS,
       bindings: {
         ...DEFAULT_SETTINGS.bindings,
-        speedUp: {
-          ...DEFAULT_SETTINGS.bindings.speedUp,
+        speedUp: [{
+          ...DEFAULT_BINDINGS.speedUp,
           code: 'KeyS',
           key: 's',
-        },
+        }],
         speedDown: structuredClone(DEFAULT_SETTINGS.bindings.speedUp),
       },
       shortcutEnabled: {
@@ -579,11 +540,11 @@ describe('settings editor workflow', () => {
       ...DEFAULT_SETTINGS,
       bindings: {
         ...DEFAULT_SETTINGS.bindings,
-        speedUp: {
-          ...DEFAULT_SETTINGS.bindings.speedUp,
+        speedUp: [{
+          ...DEFAULT_BINDINGS.speedUp,
           code: 'KeyS',
           key: 's',
-        },
+        }],
         speedDown: structuredClone(DEFAULT_SETTINGS.bindings.speedUp),
       },
       shortcutEnabled: {
@@ -596,12 +557,12 @@ describe('settings editor workflow', () => {
       action: 'speedUp',
     }).state
     const resolved = reduceEditor(resetting, {
-      type: 'capture-binding',
-      binding: {
-        ...DEFAULT_SETTINGS.bindings.speedUp,
+      type: 'capture-bindings',
+      bindings: [{
+        ...DEFAULT_BINDINGS.speedUp,
         code: 'KeyU',
         key: 'u',
-      },
+      }],
     }).state
 
     const saved = reduceEditor(resolved, { type: 'save-recording' })
@@ -614,7 +575,6 @@ describe('settings editor workflow', () => {
       settings: saved.state.settings,
       recording: {
         action: 'speedUp',
-        binding: resolved.recordingDraft,
         revision: resolved.recordingRevision,
       },
     })
@@ -626,11 +586,9 @@ describe('settings editor workflow', () => {
       action: 'speedUp',
     }).state
     state = reduceEditor(state, {
-      type: 'capture-binding',
-      binding: DEFAULT_SETTINGS.bindings.speedDown,
+      type: 'capture-bindings',
+      bindings: DEFAULT_SETTINGS.bindings.speedDown,
     }).state
-    state = reduceEditor(state, { type: 'set-site-rules-draft', value: 'not-a-domain' }).state
-    state = reduceEditor(state, { type: 'add-site-rules' }).state
     state = reduceEditor(state, { type: 'save-failed' }).state
 
     const imported = {
@@ -648,11 +606,9 @@ describe('settings editor workflow', () => {
     expect(replaced.effect).toBeUndefined()
     expect(replaced.state.settings).toEqual(imported)
     expect(replaced.state.recordingAction).toBeNull()
-    expect(replaced.state.recordingDraft).toBeNull()
-    expect(replaced.state.shortcutConflict).toBeNull()
-    expect(replaced.state.siteRulesDraft).toBe('')
-    expect(replaced.state.siteRulesError).toBeNull()
+    expect(replaced.state.recordingDraft).toEqual([])
+    expect(recordingErrors(replaced.state).filter(Boolean)).toEqual([])
     expect(replaced.state.statusKey).toBe('autoSave')
-    expect(replaced.state.draftNumbers.targetSpeed).toBe(String(imported.targetSpeed))
+    expect(replaced.state.draftNumbers.speedStep).toBe(String(imported.speedStep))
   })
 })

@@ -1,5 +1,10 @@
-import { normalizeSettings, STORAGE_KEY } from './shared/settings'
+import { getSettings, subscribeSettings } from './shared/settings'
+import { isSettingsPayloadChange, LEGACY_STORAGE_KEY, maintainSettingsStorage } from './shared/settings-storage'
+import { LAST_UPDATE_KEY } from './shared/tab-update'
 import contentScriptFile from './content/index.ts?iife'
+import { GET_TAB_HOSTNAME } from './content/bootstrap'
+import { SiteRuleScopeChanged } from './popup/current-site'
+import { applyPopupEdit, POPUP_SETTINGS_EDIT } from './popup/settings-message'
 
 const ACTION_ICONS = {
   enabled: {
@@ -14,11 +19,6 @@ const ACTION_ICONS = {
 
 const setActionIcon = (enabled: boolean): Promise<void> =>
   chrome.action.setIcon({ path: enabled ? ACTION_ICONS.enabled : ACTION_ICONS.disabled })
-
-const syncActionIcon = async (): Promise<void> => {
-  const stored = await chrome.storage.sync.get(STORAGE_KEY)
-  await setActionIcon(normalizeSettings(stored[STORAGE_KEY]).enabled)
-}
 
 const injectContentScriptIntoOpenTabs = async (): Promise<void> => {
   const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })
@@ -39,22 +39,49 @@ const injectContentScriptIntoOpenTabs = async (): Promise<void> => {
   )
 }
 
-void syncActionIcon().catch(() => undefined)
+subscribeSettings(settings => {
+  void setActionIcon(settings.enabled).catch(() => undefined)
+})
+void getSettings().catch(() => undefined)
+void maintainSettingsStorage().catch(() => undefined)
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type === POPUP_SETTINGS_EDIT && sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('popup.html')) {
+    void applyPopupEdit(message.edit).then(
+      undo => respond({ ok: true, undo }),
+      error => respond(error instanceof SiteRuleScopeChanged ? { ok: false, reason: 'scope-changed' } : { ok: false }),
+    )
+    return true
+  }
+  if (message === GET_TAB_HOSTNAME) {
+    if (sender.tab?.id !== undefined && !sender.tab.url && sender.tab.status === 'loading') {
+      // A tab that is still navigating may gain a visible URL at commit.
+      void chrome.tabs.get(sender.tab.id).then(
+        tab => respond(tab.url ? new URL(tab.url).hostname : tab.status === 'loading' ? { retry: true } : null),
+        () => respond({ retry: true }),
+      )
+      return true
+    }
+    respond(sender.tab?.url ? new URL(sender.tab.url).hostname : null)
+  }
+})
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && isSettingsPayloadChange(changes)) {
+    void maintainSettingsStorage(changes[LEGACY_STORAGE_KEY]?.newValue).catch(() => undefined)
+  }
+})
 
 chrome.runtime.onInstalled.addListener(details => {
-  void syncActionIcon().catch(() => undefined)
+  void getSettings().catch(() => undefined)
+  if (details.reason === 'update') {
+    void chrome.storage.session.set({ [LAST_UPDATE_KEY]: Date.now() }).catch(() => undefined)
+  }
   if (details.reason === 'install') {
     void injectContentScriptIntoOpenTabs().catch(() => undefined)
   }
 })
 
 chrome.runtime.onStartup.addListener(() => {
-  void syncActionIcon().catch(() => undefined)
-})
-
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== 'sync' || !changes[STORAGE_KEY]) return
-  void setActionIcon(normalizeSettings(changes[STORAGE_KEY].newValue).enabled).catch(() => undefined)
+  void getSettings().catch(() => undefined)
 })
 
 chrome.action.onClicked.addListener(() => {

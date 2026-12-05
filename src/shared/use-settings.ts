@@ -11,12 +11,13 @@ import type { VideoSpeedSettings } from './types'
 export const useSettings = () => {
   const [settings, setSettings] = useState<VideoSpeedSettings>(DEFAULT_SETTINGS)
   const [isLoading, setIsLoading] = useState(true)
+  const [syncPending, setSyncPending] = useState(false)
 
   useEffect(() => {
     let active = true
     const unsubscribe = settingsStore.subscribe(nextSettings => {
       if (active) setSettings(nextSettings)
-    })
+    }, setSyncPending)
 
     void getSettings()
       .then(nextSettings => {
@@ -42,5 +43,5 @@ export const useSettings = () => {
     []
   )
 
-  return { settings, isLoading, updateSettings }
+  return { settings, isLoading, syncPending, updateSettings }
 }

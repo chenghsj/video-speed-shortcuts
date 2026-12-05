@@ -1,25 +1,23 @@
-import { CircleHelp, Gauge, Keyboard, Palette, Pencil, RotateCcw, Star } from 'lucide-react'
+import { Gauge, Keyboard, Palette } from 'lucide-react'
 import { createRoot } from 'react-dom/client'
 import { useRef, useState } from 'react'
-import { GitHubIcon } from '../components/github-icon'
-import { KeyboardShortcut } from '../components/keyboard-shortcut'
+import { ExtensionLinks } from '../components/extension-links'
+import { SettingsLoading, SettingsSyncDialog } from '../components/settings-loading'
 import { ScrubbableLabel } from '../components/scrubbable-label'
 import { Badge } from '../components/ui/badge'
-import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { Separator } from '../components/ui/separator'
 import { Switch } from '../components/ui/switch'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip'
-import { EXTERNAL_LINKS, getRatingUrl } from '../shared/external-links'
-import type { TranslationKey } from '../shared/i18n'
-import { SHORTCUT_ACTIONS, type Locale, type ShortcutAction, type Theme } from '../shared/types'
+import { getShortcut, isSpeedShortcut, listShortcuts, shortcutTitle } from '../shared/shortcuts'
+import type { Locale, Theme } from '../shared/types'
 import { useLocalizedAppearance } from '../shared/use-localized-appearance'
 import { SiteRulesTable } from './site-rules-table'
-import { HOLD_FIELDS, NUMBER_FIELDS, TARGET_SPEED_FIELD } from './editor'
+import { HOLD_FIELDS, NUMBER_FIELDS } from './editor'
+import { RestoreDefaultsButton } from './restore-defaults-button'
+import { ShortcutTable } from './shortcut-table'
 import { SettingsTransfer } from './settings-transfer'
 import { ShortcutRecorderDialog } from './shortcut-recorder-dialog'
 import { useSettingsEditor } from './use-settings-editor'
@@ -30,14 +28,6 @@ document.body.className = 'options-page'
 type OptionsTab = 'general' | 'sites'
 
 const getInitialTab = (): OptionsTab => window.location.hash === '#sites' ? 'sites' : 'general'
-
-const ACTION_TITLE: Record<ShortcutAction, TranslationKey> = {
-  holdSpeed: 'holdSpeedTitle',
-  toggleTargetSpeed: 'toggleTargetSpeedTitle',
-  speedUp: 'speedUpTitle',
-  speedDown: 'speedDownTitle',
-  speedReset: 'speedResetTitle',
-}
 
 const NumericField = ({
   id,
@@ -116,31 +106,26 @@ const AppearanceField = ({
   </div>
 )
 
-const RestoreButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
-  <Button
-    variant="ghost"
-    size="sm"
-    className="h-8 shrink-0 px-2 text-muted-foreground hover:text-foreground"
-    onClick={onClick}
-  >
-    <RotateCcw aria-hidden="true" className="size-3.5" />
-    {label}
-  </Button>
-)
-
 const App = () => {
   const {
     settings,
     isLoading,
+    syncPending,
     recordingAction,
+    recordingNew,
+    recordingShortcut,
+    speedField,
     recordingDraft,
     recordingSaveFailed,
-    shortcutConflict,
+    recordingErrors,
+    initialBindings,
     statusKey,
-    siteRulesDraft,
-    siteRulesError,
     draftNumbers,
     startRecording,
+    addPreferredSpeed,
+    removePreferredSpeed,
+    toggleShortcut,
+    setRecordingSpeed,
     captureRecording,
     cancelRecording,
     restoreRecording,
@@ -148,9 +133,7 @@ const App = () => {
     resetShortcut,
     setNumberDraft,
     commitNumber,
-    setSiteRulesDraft,
     addSiteRules,
-    toggleSiteRule,
     patchSiteRule,
     patchSiteRules,
     removeSiteRules,
@@ -179,8 +162,15 @@ const App = () => {
   )
 
   if (isLoading) {
-    return <div className="grid min-h-screen place-items-center text-sm text-muted-foreground" role="status" aria-live="polite">{t('loading')}</div>
+    return <SettingsLoading className="min-h-screen" t={t} />
   }
+  const shortcuts = listShortcuts(settings)
+  const keyErrors = recordingErrors.map(error => {
+    if (error === 'invalid') return t('invalidShortcut')
+    if (error === 'duplicate') return t('duplicateShortcut')
+    const owner = error && getShortcut(settings, error)
+    return owner ? t('shortcutConflict', { action: shortcutTitle(owner, t) }) : null
+  })
 
   return (
     <div className="mx-auto w-full max-w-5xl px-3 py-4 md:px-5 md:py-6">
@@ -192,26 +182,7 @@ const App = () => {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <a
-            href={EXTERNAL_LINKS.githubRepository}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-input bg-background px-2.5 text-sm font-semibold shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            aria-label={t('githubRepositoryAriaLabel')}
-          >
-            <GitHubIcon className="size-4" />
-            {t('githubRepository')}
-          </a>
-          <a
-            href={getRatingUrl()}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-8 items-center justify-center gap-2 rounded-md border border-input bg-background px-2.5 text-sm font-semibold shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            aria-label={t('rateExtensionAriaLabel')}
-          >
-            <Star aria-hidden="true" className="size-4" />
-            {t('rateExtension')}
-          </a>
+          <ExtensionLinks t={t} tooltipSide="bottom" />
         </div>
       </header>
 
@@ -274,93 +245,24 @@ const App = () => {
                   <Keyboard aria-hidden="true" className="size-4 text-primary" />
                   {t('shortcuts')}
                 </h2>
-                <RestoreButton label={t('reset')} onClick={() => resetSection('shortcuts')} />
+                <RestoreDefaultsButton
+                  t={t}
+                  scope={t('shortcuts')}
+                  description={t('resetShortcutsDescription')}
+                  onConfirm={() => resetSection('shortcuts')}
+                />
               </div>
             </CardHeader>
             <CardContent className="p-4 pt-0">
-              <TooltipProvider delayDuration={250}>
-                <div className="overflow-hidden rounded-lg border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="hover:bg-transparent">
-                        <TableHead className="pl-4">{t('actions')}</TableHead>
-                        <TableHead className="w-24 text-center">{t('shortcutEnabled')}</TableHead>
-                        <TableHead className="w-40">{t('shortcutKey')}</TableHead>
-                        <TableHead className="w-20">
-                          <span className="sr-only">{t('edit')}</span>
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {SHORTCUT_ACTIONS.map(action => {
-                        return (
-                          <TableRow key={action}>
-                            <TableCell className="pl-4 font-medium">
-                              <span>{t(ACTION_TITLE[action])}</span>
-                              {action === 'toggleTargetSpeed' ? (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      type="button"
-                                      className="ml-1.5 inline-flex size-5 items-center justify-center rounded-sm align-middle text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                      aria-label={t('targetSpeedDescription')}
-                                    >
-                                      <CircleHelp aria-hidden="true" className="size-3.5 text-muted-foreground" />
-                                    </button>
-                                  </TooltipTrigger>
-                                  <TooltipContent>{t('targetSpeedDescription')}</TooltipContent>
-                                </Tooltip>
-                              ) : null}
-                            </TableCell>
-                            <TableCell className="text-center">
-                              <Switch
-                                checked={settings.shortcutEnabled[action]}
-                                onCheckedChange={checked => patchSettings({
-                                  shortcutEnabled: {
-                                    ...settings.shortcutEnabled,
-                                    [action]: checked,
-                                  },
-                                })}
-                                aria-label={`${t('shortcutEnabled')}: ${t(ACTION_TITLE[action])}`}
-                              />
-                            </TableCell>
-                            <TableCell>
-                              <KeyboardShortcut
-                                binding={settings.bindings[action]}
-                                keyClassName="h-6 min-w-6 px-2 text-xs"
-                              />
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex items-center justify-end">
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="size-8 shrink-0 rounded-md text-muted-foreground"
-                                  onClick={() => startRecording(action)}
-                                  aria-label={`${t('recordShortcut')}: ${t(ACTION_TITLE[action])}`}
-                                  title={t('recordShortcut')}
-                                >
-                                  <Pencil aria-hidden="true" className="size-3.5" />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="size-8 shrink-0 rounded-md text-muted-foreground"
-                                  onClick={() => resetShortcut(action)}
-                                  aria-label={`${t('reset')}: ${t(ACTION_TITLE[action])}`}
-                                  title={t('reset')}
-                                >
-                                  <RotateCcw aria-hidden="true" className="size-3.5" />
-                                </Button>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        )
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              </TooltipProvider>
+              <ShortcutTable
+                shortcuts={shortcuts}
+                t={t}
+                onAdd={addPreferredSpeed}
+                onEdit={startRecording}
+                onToggle={toggleShortcut}
+                onReset={resetShortcut}
+                onRemove={removePreferredSpeed}
+              />
             </CardContent>
           </Card>
 
@@ -376,7 +278,8 @@ const App = () => {
                     {t('rangeSummary', { minimum: settings.minimumSpeed, maximum: settings.maximumSpeed, step: settings.speedStep })}
                   </CardDescription>
                 </div>
-                <RestoreButton label={t('reset')} onClick={() => resetSection('quickControls')} />
+                <RestoreDefaultsButton t={t} scope={t('quickControls')} description={t('resetSpeedsDescription')}
+                  onConfirm={() => resetSection('quickControls')} />
               </div>
             </CardHeader>
             <CardContent className="space-y-4 p-4 pt-0">
@@ -396,14 +299,6 @@ const App = () => {
                       onBlur={() => commitNumber(field.id)}
                     />
                   ))}
-                  <NumericField
-                    {...TARGET_SPEED_FIELD}
-                    min={settings.minimumSpeed}
-                    label={t(TARGET_SPEED_FIELD.label)}
-                    value={draftNumbers.targetSpeed}
-                    onChange={value => setNumberDraft('targetSpeed', value)}
-                    onBlur={() => commitNumber('targetSpeed')}
-                  />
                 </div>
               </section>
 
@@ -467,7 +362,8 @@ const App = () => {
                   </h2>
                   <CardDescription className="mt-1">{t('appearanceDescription')}</CardDescription>
                 </div>
-                <RestoreButton label={t('reset')} onClick={() => resetSection('appearance')} />
+                <RestoreDefaultsButton t={t} scope={t('appearance')} description={t('resetAppearanceDescription')}
+                  onConfirm={() => resetSection('appearance')} />
               </div>
             </CardHeader>
             <CardContent className="grid gap-4 p-4 pt-0">
@@ -518,13 +414,9 @@ const App = () => {
           active={activeTab === 'sites'}
           entries={settings.siteRules}
           minimumSpeed={settings.minimumSpeed}
-          globalTargetSpeed={settings.targetSpeed}
-          draft={siteRulesDraft}
-          error={siteRulesError}
+          shortcuts={shortcuts.filter(isSpeedShortcut)}
           t={t}
-          onDraftChange={setSiteRulesDraft}
           onAdd={addSiteRules}
-          onToggle={toggleSiteRule}
           onPatch={patchSiteRule}
           onPatchMany={patchSiteRules}
           onRemove={removeSiteRules}
@@ -533,10 +425,12 @@ const App = () => {
 
       <ShortcutRecorderDialog
         action={recordingAction}
-        actionTitle={recordingAction ? t(ACTION_TITLE[recordingAction]) : ''}
-        savedBinding={recordingAction ? settings.bindings[recordingAction] : null}
+        actionTitle={recordingShortcut ? shortcutTitle(recordingShortcut, t) : t('targetSpeed')}
+        adding={recordingNew}
+        speedField={speedField && { ...speedField, min: settings.minimumSpeed, onChange: setRecordingSpeed }}
+        savedBindings={initialBindings}
         draft={recordingDraft}
-        conflictTitle={shortcutConflict ? t(ACTION_TITLE[shortcutConflict]) : null}
+        errors={keyErrors}
         saveFailed={recordingSaveFailed}
         t={t}
         onCapture={captureRecording}
@@ -552,6 +446,7 @@ const App = () => {
           </span>
         </footer>
       )}
+      {syncPending && <SettingsSyncDialog t={t} />}
     </div>
   )
 }

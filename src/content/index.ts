@@ -1,12 +1,13 @@
 import { bindingFromEvent } from '../shared/keys'
+import { keyCode } from '../shared/media-keys'
 import { DEFAULT_SETTINGS, getSettings, subscribeSettings } from '../shared/settings'
 import { resolveSitePreferences } from '../shared/site-matching'
 import type { VideoSpeedSettings } from '../shared/types'
-import { claimContentScriptInitialization } from './bootstrap'
+import { claimContentScriptInitialization, getTabHostname, retryContentInitialization } from './bootstrap'
 import { hideIndicator, showIndicator, showPlaybackHint } from './indicator'
+import { installMediaControls } from './media-controls'
 import {
   createContentShortcutRuntime,
-  shouldResolveShortcutTarget,
   type RuntimeEffect,
   type RuntimeInput,
   type RuntimeVideo,
@@ -16,6 +17,7 @@ import { isTypingTarget } from './typing-target'
 
 const runtime = createContentShortcutRuntime()
 const holdTimers = new Map<number, number>()
+const inputListeners = new AbortController()
 
 const toRuntimeVideo = (video: HTMLVideoElement | null): RuntimeVideo | null =>
   video
@@ -44,6 +46,7 @@ const applyEffects = (effects: RuntimeEffect[], event?: KeyboardEvent): void => 
       case 'schedule-hold': {
         const timer = window.setTimeout(() => {
           holdTimers.delete(effect.holdId)
+          if (!extensionIsActive()) return
           applyEffects(runtime.dispatch({ type: 'hold-delay-elapsed', holdId: effect.holdId }))
         }, effect.delayMs)
         holdTimers.set(effect.holdId, timer)
@@ -57,9 +60,11 @@ const applyEffects = (effects: RuntimeEffect[], event?: KeyboardEvent): void => 
       }
       case 'play':
         void videoFromEffect(effect).play().catch(() => undefined)
+        if (effect.showIndicator) showPlaybackHint('play', effect.video.element.ownerDocument, effect.video.element)
         break
       case 'pause':
         videoFromEffect(effect).pause()
+        if (effect.showIndicator) showPlaybackHint('pause', effect.video.element.ownerDocument, effect.video.element)
         break
       case 'toggle-playback': {
         const video = videoFromEffect(effect)
@@ -98,57 +103,74 @@ const settingsReadyInput = (settings: VideoSpeedSettings): RuntimeInput => ({
   ready: true,
 })
 
+// Chromium can leave this document's listeners running after the extension is disabled or reloaded.
+function extensionIsActive(): boolean {
+  if (chrome.runtime?.id) return true
+  if (!inputListeners.signal.aborted) {
+    inputListeners.abort()
+    applyEffects(runtime.dispatch({ type: 'focus-lost' }))
+    mediaControls?.update(currentSettings, true)
+  }
+  return false
+}
+
 const handleKeydown = (event: KeyboardEvent): void => {
+  if (!extensionIsActive()) return
   const binding = bindingFromEvent(event)
-  const typingTarget = isTypingTarget(event)
-  const shouldResolveTarget = shouldResolveShortcutTarget(
-    currentSettings,
-    binding,
-    typingTarget,
-    currentSiteBlocked
-  )
   const input: RuntimeInput = {
     type: 'keydown',
     binding,
     repeat: event.repeat,
-    isTypingTarget: typingTarget,
+    isTypingTarget: isTypingTarget(event),
     isSiteBlocked: currentSiteBlocked,
-    video: toRuntimeVideo(shouldResolveTarget ? findActiveVideo(document, !event.repeat) : null),
+    resolveVideo: () => toRuntimeVideo(findActiveVideo(document, !event.repeat)),
   }
-  applyEffects(runtime.dispatch(input), event)
+  const effects = runtime.dispatch(input)
+  applyEffects(effects, event)
+  if (!event.repeat) mediaControls?.keyboard(binding, effects.some(effect => effect.type === 'intercept'))
 }
 
 const handleKeyup = (event: KeyboardEvent): void => {
-  applyEffects(runtime.dispatch({ type: 'keyup', code: event.code }), event)
+  if (!extensionIsActive()) return
+  applyEffects(runtime.dispatch({ type: 'keyup', code: keyCode(event) }), event)
 }
 
 let currentSettings: VideoSpeedSettings = DEFAULT_SETTINGS
 let currentSiteBlocked = false
+let mediaControls: ReturnType<typeof installMediaControls> | undefined
 
-const applySettings = (nextSettings: VideoSpeedSettings): void => {
-  const preferences = resolveSitePreferences(location.hostname, nextSettings.siteRules, nextSettings)
-  currentSiteBlocked = preferences.blocked
-  currentSettings = {
-    ...nextSettings,
-    targetSpeed: preferences.targetSpeed,
-    showIndicator: preferences.showIndicator,
-  }
+const applySettings = (nextSettings: VideoSpeedSettings, tabHostname: string): void => {
+  const { blocked, ...preferences } = resolveSitePreferences(location.hostname, nextSettings.siteRules, nextSettings, tabHostname)
+  currentSiteBlocked = blocked
+  currentSettings = { ...nextSettings, ...preferences }
   applyEffects(runtime.dispatch(settingsReadyInput(currentSettings)))
+  mediaControls?.update(currentSettings, currentSiteBlocked)
 }
 
-if (claimContentScriptInitialization(globalThis)) {
-  void getSettings()
-    .then(applySettings)
-    .catch(() => {
-      applySettings(DEFAULT_SETTINGS)
+if (claimContentScriptInitialization(globalThis, chrome.runtime.getManifest().version)) {
+  if (typeof navigator.mediaSession?.setActionHandler === 'function') {
+    mediaControls = installMediaControls((binding, mediaAction, findVideo) => {
+      if (!extensionIsActive()) return false
+      const effects = runtime.dispatch({
+        type: 'keydown', binding, mediaAction, repeat: false, isTypingTarget: false,
+        isSiteBlocked: currentSiteBlocked, resolveVideo: () => toRuntimeVideo(findVideo()),
+      })
+      applyEffects(effects)
+      return effects.some(effect => effect.type === 'intercept')
     })
+  }
+  // Wait for both the tab rule and the saved settings before handling the first key.
+  void retryContentInitialization(getTabHostname, extensionIsActive).then(tabHostname => {
+    if (tabHostname === undefined || !extensionIsActive()) return
+    subscribeSettings(settings => applySettings(settings, tabHostname))
+    return retryContentInitialization(getSettings, extensionIsActive)
+  })
 
-  subscribeSettings(applySettings)
-
-  window.addEventListener('keydown', handleKeydown, true)
-  window.addEventListener('keyup', handleKeyup, true)
-  window.addEventListener('blur', () => applyEffects(runtime.dispatch({ type: 'focus-lost' })))
+  const { signal } = inputListeners
+  window.addEventListener('keydown', handleKeydown, { capture: true, signal })
+  window.addEventListener('keyup', handleKeyup, { capture: true, signal })
+  window.addEventListener('blur', () => applyEffects(runtime.dispatch({ type: 'focus-lost' })), { signal })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) applyEffects(runtime.dispatch({ type: 'focus-lost' }))
-  })
+  }, { signal })
 }

@@ -1,8 +1,10 @@
-import { Play } from 'lucide-react'
 import { useId, useRef } from 'react'
-import { KeyboardShortcut } from '../components/keyboard-shortcut'
+import { ShortcutKeyFields } from './shortcut-key-fields'
+import { ScrubbableLabel } from '../components/scrubbable-label'
 import { Alert, AlertTitle } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
+import { Label } from '../components/ui/label'
 import {
   Dialog,
   DialogContent,
@@ -12,21 +14,24 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import { Separator } from '../components/ui/separator'
-import { bindingFromEvent, bindingsEqual, isModifierOnly } from '../shared/keys'
+import { bindingsEqual } from '../shared/keys'
 import type { TranslationKey } from '../shared/i18n'
-import type { KeyBinding, ShortcutAction } from '../shared/types'
+import { NUMERIC_SETTING_CONSTRAINTS, resolveNumericDraft } from '../shared/numeric-settings'
+import type { KeyBinding, ShortcutId } from '../shared/types'
 
 type Translate = (key: TranslationKey, values?: Record<string, string | number>) => string
 
 type ShortcutRecorderDialogProps = {
-  action: ShortcutAction | null
+  action: ShortcutId | null
   actionTitle: string
-  savedBinding: KeyBinding | null
-  draft: KeyBinding | null
-  conflictTitle: string | null
+  adding?: boolean
+  speedField?: { value: string; saved: number; valid: boolean; min: number; onChange: (value: string) => void } | null
+  savedBindings: KeyBinding[]
+  draft: (KeyBinding | null)[]
+  errors: (string | null)[]
   saveFailed: boolean
   t: Translate
-  onCapture: (binding: KeyBinding) => void
+  onCapture: (bindings: (KeyBinding | null)[]) => void
   onCancel: () => void
   onRestore: () => void
   onSave: () => void
@@ -35,9 +40,11 @@ type ShortcutRecorderDialogProps = {
 export const ShortcutRecorderDialog = ({
   action,
   actionTitle,
-  savedBinding,
+  adding,
+  speedField,
+  savedBindings,
   draft,
-  conflictTitle,
+  errors,
   saveFailed,
   t,
   onCapture,
@@ -46,9 +53,18 @@ export const ShortcutRecorderDialog = ({
   onSave,
 }: ShortcutRecorderDialogProps) => {
   const descriptionId = useId()
-  const captureRef = useRef<HTMLDivElement>(null)
-  const canRestore = Boolean(draft && savedBinding && !bindingsEqual(draft, savedBinding))
-  const canSave = Boolean(draft && !conflictTitle)
+  const captureRef = useRef<HTMLInputElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const speedRef = useRef<HTMLInputElement>(null)
+  const original = savedBindings.length ? savedBindings : [null]
+  const slots = draft.length ? draft : [null]
+  const bindingChanged = slots.length !== original.length || slots.some((key, i) => {
+    const saved = original[i]
+    return key && saved ? !bindingsEqual(key, saved) || key.key !== saved.key : key !== saved
+  })
+  const canRestore = bindingChanged || (speedField && speedField.value !== String(speedField.saved))
+  const canSave = !errors.some(Boolean) && (!speedField || speedField.valid)
+  const { max, step } = NUMERIC_SETTING_CONSTRAINTS.targetSpeed
 
   return (
     <Dialog
@@ -59,58 +75,55 @@ export const ShortcutRecorderDialog = ({
     >
       <DialogContent
         aria-describedby={descriptionId}
-        className="rounded-xl border-0 bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 shadow-none duration-100 sm:max-w-sm"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border-0 bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 shadow-none duration-100 sm:max-w-sm"
         overlayClassName="isolate bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs"
         closeButtonClassName="top-2 right-2 inline-flex size-7 items-center justify-center rounded-md opacity-100 hover:bg-muted hover:text-foreground focus:ring-3 focus:ring-ring/50 focus:ring-offset-0"
         onOpenAutoFocus={event => {
           event.preventDefault()
-          captureRef.current?.focus()
+          returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+          if (speedRef.current) speedRef.current.select()
+          else captureRef.current?.focus()
+        }}
+        onCloseAutoFocus={event => {
+          if (!returnFocus.current?.isConnected) return
+          event.preventDefault()
+          returnFocus.current.focus()
         }}
       >
         <DialogHeader className="text-left">
-          <DialogTitle className="font-heading text-base font-medium">{t('recordShortcutTitle')}</DialogTitle>
+          <DialogTitle className="font-heading text-base font-medium">
+            {t(adding ? 'addPreferredSpeed' : speedField ? 'editPreferredSpeed' : 'recordShortcutTitle')}
+          </DialogTitle>
           <DialogDescription id={descriptionId}>
-            {t('recordShortcutDescription', { action: actionTitle })}
+            {speedField ? t('preferredSpeedKeyHint') : t('recordShortcutDescription', { action: actionTitle })}
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
-          <div
-            ref={captureRef}
-            data-shortcut-recorder-capture
-            role="textbox"
-            tabIndex={0}
-            aria-label={t('pressShortcut')}
-            aria-describedby={descriptionId}
-            aria-live="polite"
-            className="flex min-h-20 items-center justify-center rounded-lg border border-dashed bg-muted/35 px-4 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            onKeyDown={event => {
-              if (event.key === 'Escape' || event.key === 'Tab') return
-              event.preventDefault()
-              event.stopPropagation()
-              if (isModifierOnly(event.nativeEvent)) return
-              onCapture(bindingFromEvent(event))
-            }}
-          >
-            {draft ? (
-              <KeyboardShortcut
-                binding={draft}
-                className="max-w-full justify-center gap-1"
-                keyClassName="w-fit rounded-sm px-1 text-xs font-medium text-muted-foreground"
-              />
-            ) : (
-              <span className="text-lg font-semibold">{t('pressShortcut')}</span>
-            )}
-          </div>
-
-          {draft ? (
-            <Alert variant={conflictTitle ? 'destructive' : 'default'}>
-              <Play aria-hidden="true" />
-              <AlertTitle>
-                {conflictTitle ? t('shortcutConflict', { action: conflictTitle }) : t('shortcutNoConflict')}
-              </AlertTitle>
-            </Alert>
-          ) : null}
+          {speedField && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="recording-speed">
+                <ScrubbableLabel
+                  className="w-full"
+                  value={resolveNumericDraft(speedField.value, speedField.saved)}
+                  min={speedField.min}
+                  max={max}
+                  step={step}
+                  onChange={value => speedField.onChange(String(value))}
+                >
+                  {t('targetSpeed')} ({speedField.min}–{max}×)
+                </ScrubbableLabel>
+              </Label>
+              <Input ref={speedRef} id="recording-speed" type="number" min={speedField.min} max={max} step={step}
+                value={speedField.value} onChange={event => speedField.onChange(event.target.value)}
+                aria-invalid={!speedField.valid} />
+              {!speedField.valid && <p role="alert" className="text-xs text-destructive">
+                {t('siteTargetSpeedInvalid', { minimum: speedField.min, maximum: max })}
+              </p>}
+            </div>
+          )}
+          <ShortcutKeyFields bindings={draft} errors={errors} descriptionId={descriptionId}
+            firstField={captureRef} t={t} onChange={onCapture} />
           {saveFailed ? (
             <Alert variant="destructive">
               <AlertTitle>{t('saveFailed')}</AlertTitle>

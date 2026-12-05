@@ -10,10 +10,12 @@ describe('i18n', () => {
     expect(translate('zh-TW', 'siteRules')).toBe('網站規則')
     expect(translate('zh-TW', 'generalSettings')).toBe('一般')
     expect(translate('en', 'followGeneralSettings')).toBe('Use general settings')
-    expect(translate('en', 'status')).toBe('Shortcuts')
+    expect(translate('zh-TW', 'applyRule')).toBe('套用規則')
+    expect(translate('en', 'applyRule')).toBe('Apply rule')
+    expect(translate('zh-TW', 'applySiteRule', { host: 'youtube.com' })).toBe('套用 youtube.com 的規則')
     expect(translate('en', 'custom')).toBe('Custom')
     expect(translate('zh-TW', 'targetSpeed')).toBe('常用速度')
-    expect(translate('zh-TW', 'targetSpeedDescription')).toBe('按下「常用速度」快捷鍵時，直接套用此速度。')
+    expect(translate('zh-TW', 'targetSpeedDescription')).toContain('網站規則')
     expect(translate('zh-TW', 'toggleTargetSpeedTitle')).toBe('常用速度')
     expect(translate('en', 'blockedSiteDuplicate', { line: 3 })).toBe(
       'Line 3 duplicates another entry or an existing site.'

@@ -1,45 +1,54 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSettings } from '../shared/use-settings'
-import type { KeyBinding, SiteRule, ShortcutAction, VideoSpeedSettings } from '../shared/types'
+import { saveSettings } from '../shared/settings'
+import { getShortcut } from '../shared/shortcuts'
+import type { KeyBinding, PreferredSpeedId, SiteRule, ShortcutAction, ShortcutId, VideoSpeedSettings } from '../shared/types'
 import {
+  appendSiteRules,
+  applyEditorEdit,
   createEditorState,
   reduceEditor,
+  recordingSpeedField,
+  recordingErrors,
   type EditorEvent,
   type EditorEffect,
   type EditorSection,
   type EditorState,
   type NumberFieldId,
   type NewSiteRule,
+  type SiteRuleEdit,
 } from './editor'
 
 export const useSettingsEditor = () => {
-  const { settings: storedSettings, isLoading, updateSettings } = useSettings()
+  const { settings: storedSettings, isLoading, syncPending, updateSettings } = useSettings()
   const [editor, setEditor] = useState<EditorState>(() => createEditorState())
   const editorRef = useRef(editor)
   const dispatchRef = useRef<((event: EditorEvent) => void) | null>(null)
 
   const persist = useCallback(
-    async (effect: EditorEffect): Promise<void> => {
+    async (effect: EditorEffect, state: EditorState, event: EditorEvent): Promise<boolean> => {
       try {
-        await updateSettings(effect.settings)
+        await updateSettings(latest => applyEditorEdit(state, event, latest))
         dispatchRef.current?.({
           type: 'save-succeeded',
-          siteRulesDraft: effect.siteRulesDraft,
           recording: effect.recording,
         })
+        return true
       } catch {
         dispatchRef.current?.({ type: 'save-failed', recording: effect.recording })
+        return false
       }
     },
     [updateSettings]
   )
 
   const dispatch = useCallback(
-    (event: EditorEvent): void => {
-      const transition = reduceEditor(editorRef.current, event)
+    async (event: EditorEvent): Promise<boolean> => {
+      const previous = editorRef.current
+      const transition = reduceEditor(previous, event)
       editorRef.current = transition.state
       setEditor(transition.state)
-      if (transition.effect?.type === 'save') void persist(transition.effect)
+      return transition.effect ? persist(transition.effect, previous, event) : true
     },
     [persist]
   )
@@ -49,14 +58,14 @@ export const useSettingsEditor = () => {
   const replaceSettings = useCallback(
     async (settings: VideoSpeedSettings): Promise<void> => {
       try {
-        await updateSettings(settings)
+        await saveSettings(settings)
         dispatchRef.current?.({ type: 'replace-settings-succeeded', settings })
       } catch (error) {
         dispatchRef.current?.({ type: 'save-failed' })
         throw error
       }
     },
-    [updateSettings]
+    []
   )
 
   useEffect(() => {
@@ -66,16 +75,23 @@ export const useSettingsEditor = () => {
   return {
     settings: editor.settings,
     isLoading,
+    syncPending,
     recordingAction: editor.recordingAction,
+    recordingNew: editor.recordingNew,
+    recordingShortcut: editor.recordingAction ? getShortcut(editor.settings, editor.recordingAction) : undefined,
+    speedField: recordingSpeedField(editor),
     recordingDraft: editor.recordingDraft,
     recordingSaveFailed: editor.recordingSaveFailed,
-    shortcutConflict: editor.shortcutConflict,
+    recordingErrors: recordingErrors(editor),
+    initialBindings: editor.initialBindings,
     statusKey: editor.statusKey,
-    siteRulesDraft: editor.siteRulesDraft,
-    siteRulesError: editor.siteRulesError,
     draftNumbers: editor.draftNumbers,
-    startRecording: (action: ShortcutAction) => dispatch({ type: 'start-recording', action }),
-    captureRecording: (binding: KeyBinding) => dispatch({ type: 'capture-binding', binding }),
+    startRecording: (action: ShortcutId) => dispatch({ type: 'start-recording', action }),
+    addPreferredSpeed: () => dispatch({ type: 'add-preferred-speed', id: `preferred-speed:${crypto.randomUUID()}` }),
+    removePreferredSpeed: (id: PreferredSpeedId) => dispatch({ type: 'remove-preferred-speed', id }),
+    toggleShortcut: (id: ShortcutId, enabled: boolean) => dispatch({ type: 'toggle-shortcut', id, enabled }),
+    setRecordingSpeed: (value: string) => dispatch({ type: 'set-recording-speed', value }),
+    captureRecording: (bindings: (KeyBinding | null)[]) => dispatch({ type: 'capture-bindings', bindings }),
     cancelRecording: () => dispatch({ type: 'cancel-recording' }),
     restoreRecording: () => dispatch({ type: 'restore-recording' }),
     saveRecording: () => dispatch({ type: 'save-recording' }),
@@ -83,11 +99,11 @@ export const useSettingsEditor = () => {
     setNumberDraft: (id: NumberFieldId, value: string) =>
       dispatch({ type: 'set-number-draft', id, value }),
     commitNumber: (id: NumberFieldId) => dispatch({ type: 'commit-number', id }),
-    setSiteRulesDraft: (value: string) => dispatch({ type: 'set-site-rules-draft', value }),
-    addSiteRules: (rule?: NewSiteRule) => dispatch({ type: 'add-site-rules', rule }),
-    toggleSiteRule: (host: string, enabled: boolean) =>
-      dispatch({ type: 'toggle-site-rule', host, enabled }),
-    patchSiteRule: (host: string, changes: Partial<Omit<SiteRule, 'host'>>) =>
+    addSiteRules: async (hosts: string, rule: NewSiteRule) => {
+      await updateSettings(latest => ({ ...latest, siteRules: appendSiteRules(latest.siteRules, hosts, rule) }))
+      await dispatch({ type: 'save-succeeded' })
+    },
+    patchSiteRule: (host: string, changes: SiteRuleEdit) =>
       dispatch({ type: 'patch-site-rule', host, changes }),
     patchSiteRules: (hosts: string[], changes: Partial<Omit<SiteRule, 'host'>>) =>
       dispatch({ type: 'patch-site-rules', hosts, changes }),

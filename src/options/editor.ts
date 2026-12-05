@@ -1,11 +1,14 @@
-import { bindingsEqual } from '../shared/keys'
+import { bindingsEqual, MAX_SHORTCUT_KEYS } from '../shared/keys'
+import { keyCode } from '../shared/media-keys'
 import { NUMERIC_SETTING_CONSTRAINTS } from '../shared/numeric-settings'
 import { DEFAULT_SETTINGS, normalizeSettings } from '../shared/settings'
+import { findBoundShortcut, getShortcut, isPreferredSpeedId } from '../shared/shortcuts'
 import { normalizeHostname } from '../shared/site-matching'
 import {
-  SHORTCUT_ACTIONS,
   type KeyBinding,
+  type PreferredSpeedId,
   type ShortcutAction,
+  type ShortcutId,
   type SiteRule,
   type VideoSpeedSettings,
 } from '../shared/types'
@@ -26,36 +29,51 @@ export const HOLD_FIELDS = [
   },
 ] as const
 
-export const TARGET_SPEED_FIELD = {
-  id: 'targetSpeed',
-  label: 'targetSpeed',
-  max: NUMERIC_SETTING_CONSTRAINTS.targetSpeed.max,
-  step: NUMERIC_SETTING_CONSTRAINTS.targetSpeed.step,
-} as const
-
 export type NumberFieldId =
   | (typeof NUMBER_FIELDS)[number]['id']
   | (typeof HOLD_FIELDS)[number]['id']
-  | typeof TARGET_SPEED_FIELD.id
 export type EditorStatusKey = 'autoSave' | 'saveFailed'
-export type EditorErrorKey = 'invalid' | 'duplicate'
-export type EditorSiteRuleError = { key: EditorErrorKey; line: number }
 export type NewSiteRule = Omit<SiteRule, 'host'>
+export class SiteRuleInputError extends Error {
+  constructor(readonly key: 'invalid' | 'duplicate', readonly line: number) {
+    super(`Site rule ${key} on line ${line}`)
+  }
+}
+
+export const appendSiteRules = (rules: SiteRule[], text: string, rule: NewSiteRule): SiteRule[] => {
+  const hosts = new Set(rules.map(entry => entry.host))
+  const added: SiteRule[] = []
+  let firstDuplicate = 0
+  for (const [index, value] of text.split(/\r?\n/).entries()) {
+    if (!value.trim()) continue
+    const host = normalizeHostname(value)
+    if (!host) throw new SiteRuleInputError('invalid', index + 1)
+    if (hosts.has(host)) firstDuplicate ||= index + 1
+    hosts.add(host)
+    added.push({ ...rule, host })
+  }
+  if (!added.length) throw new SiteRuleInputError('invalid', 1)
+  if (firstDuplicate) throw new SiteRuleInputError('duplicate', firstDuplicate)
+  return [...rules, ...added]
+}
+
+export type SiteRuleEdit = Partial<NewSiteRule> | ((latest: SiteRule) => Partial<NewSiteRule>)
 export type EditorSection = 'quickControls' | 'shortcuts' | 'appearance'
-type RecordingSaveAttempt = { action: ShortcutAction; binding: KeyBinding; revision: number }
+type RecordingSaveAttempt = { action: ShortcutId; revision: number }
 
 export type EditorState = {
   settings: VideoSpeedSettings
-  recordingAction: ShortcutAction | null
-  recordingDraft: KeyBinding | null
+  recordingAction: ShortcutId | null
+  recordingNew: boolean
+  recordingSpeedDraft: string | null
+  recordingDraft: (KeyBinding | null)[]
+  initialBindings: KeyBinding[]
+  initialSpeed: number | null
   recordingDraftDirty: boolean
   recordingRestoresEnabled: boolean
   recordingRevision: number
   recordingSaveFailed: boolean
-  shortcutConflict: ShortcutAction | null
   statusKey: EditorStatusKey
-  siteRulesDraft: string
-  siteRulesError: EditorSiteRuleError | null
   draftNumbers: Record<NumberFieldId, string>
 }
 
@@ -64,21 +82,21 @@ export type EditorEvent =
   | { type: 'patch-settings'; changes: Partial<VideoSpeedSettings> }
   | { type: 'set-number-draft'; id: NumberFieldId; value: string }
   | { type: 'commit-number'; id: NumberFieldId }
-  | { type: 'start-recording'; action: ShortcutAction }
+  | { type: 'start-recording'; action: ShortcutId }
+  | { type: 'add-preferred-speed'; id: PreferredSpeedId }
+  | { type: 'set-recording-speed'; value: string }
   | { type: 'cancel-recording' }
-  | { type: 'capture-binding'; binding: KeyBinding | null }
+  | { type: 'capture-bindings'; bindings: (KeyBinding | null)[] }
   | { type: 'restore-recording' }
   | { type: 'save-recording' }
   | { type: 'reset-shortcut'; action: ShortcutAction }
-  | { type: 'set-site-rules-draft'; value: string }
-  | { type: 'add-site-rules'; rule?: NewSiteRule }
-  | { type: 'toggle-site-rule'; host: string; enabled: boolean }
-  | { type: 'patch-site-rule'; host: string; changes: Partial<Omit<SiteRule, 'host'>> }
+  | { type: 'toggle-shortcut'; id: ShortcutId; enabled: boolean }
+  | { type: 'remove-preferred-speed'; id: PreferredSpeedId }
+  | { type: 'patch-site-rule'; host: string; changes: SiteRuleEdit }
   | { type: 'patch-site-rules'; hosts: string[]; changes: Partial<Omit<SiteRule, 'host'>> }
   | { type: 'remove-site-rules'; hosts: string[] }
   | {
       type: 'save-succeeded'
-      siteRulesDraft?: string
       recording?: RecordingSaveAttempt
     }
   | {
@@ -91,7 +109,6 @@ export type EditorEvent =
 export type EditorEffect = {
   type: 'save'
   settings: VideoSpeedSettings
-  siteRulesDraft?: string
   recording?: RecordingSaveAttempt
 }
 
@@ -104,7 +121,6 @@ const draftNumbersFor = (settings: VideoSpeedSettings): Record<NumberFieldId, st
   minimumSpeed: String(settings.minimumSpeed),
   maximumSpeed: String(settings.maximumSpeed),
   speedStep: String(settings.speedStep),
-  targetSpeed: String(settings.targetSpeed),
   holdSpeed: String(settings.holdSpeed),
   holdDelayMs: String(settings.holdDelayMs),
 })
@@ -112,15 +128,16 @@ const draftNumbersFor = (settings: VideoSpeedSettings): Record<NumberFieldId, st
 export const createEditorState = (settings: VideoSpeedSettings = DEFAULT_SETTINGS): EditorState => ({
   settings,
   recordingAction: null,
-  recordingDraft: null,
+  recordingNew: false,
+  recordingSpeedDraft: null,
+  recordingDraft: [],
+  initialBindings: [],
+  initialSpeed: null,
   recordingDraftDirty: false,
   recordingRestoresEnabled: false,
   recordingRevision: 0,
   recordingSaveFailed: false,
-  shortcutConflict: null,
   statusKey: 'autoSave',
-  siteRulesDraft: '',
-  siteRulesError: null,
   draftNumbers: draftNumbersFor(settings),
 })
 
@@ -135,58 +152,59 @@ const save = (state: EditorState, settings: VideoSpeedSettings): EditorTransitio
   effect: { type: 'save', settings },
 })
 
-const findShortcutConflict = (
-  settings: VideoSpeedSettings,
-  action: ShortcutAction,
-  binding: KeyBinding
-): ShortcutAction | null =>
-  SHORTCUT_ACTIONS.find(
-    candidate => candidate !== action && bindingsEqual(settings.bindings[candidate], binding)
-  ) ?? null
+export const recordingSpeedField = (state: EditorState) => {
+  const id = state.recordingAction
+  if (!id || (id !== 'toggleTargetSpeed' && !isPreferredSpeedId(id))) return null
+  const saved = state.initialSpeed ?? 1.5
+  const value = state.recordingSpeedDraft ?? String(getShortcut(state.settings, id)?.speed ?? saved)
+  const speed = Number(value)
+  const valid = Boolean(value.trim()) && Number.isFinite(speed) &&
+    speed >= state.settings.minimumSpeed && speed <= NUMERIC_SETTING_CONSTRAINTS.targetSpeed.max
+  return { saved, value, valid }
+}
 
 const clearRecordingState = (state: EditorState): EditorState => ({
   ...state,
   recordingAction: null,
-  recordingDraft: null,
+  recordingNew: false,
+  recordingSpeedDraft: null,
+  recordingDraft: [],
+  initialBindings: [],
+  initialSpeed: null,
   recordingDraftDirty: false,
   recordingRestoresEnabled: false,
   recordingRevision: state.recordingRevision + 1,
   recordingSaveFailed: false,
-  shortcutConflict: null,
 })
 
-const matchesRecordingSaveAttempt = (
-  state: EditorState,
-  attempt: RecordingSaveAttempt | undefined
-): boolean =>
-  Boolean(
-    attempt &&
-      state.recordingAction === attempt.action &&
-      state.recordingDraft &&
-      bindingsEqual(state.recordingDraft, attempt.binding) &&
-      state.recordingRevision === attempt.revision
-  )
+const matchesRecordingSaveAttempt = (state: EditorState, attempt?: RecordingSaveAttempt): boolean =>
+  Boolean(attempt && state.recordingAction === attempt.action && state.recordingRevision === attempt.revision)
+
+export const recordingErrors = (state: EditorState) => state.recordingDraft.map((key, index) => {
+  if (!key || !state.recordingAction) return null
+  if (!keyCode(key)) return 'invalid'
+  if (state.recordingDraft.some((other, i) => i !== index && other && bindingsEqual(other, key))) return 'duplicate'
+  return findBoundShortcut(state.settings, key, state.recordingAction)?.id ?? null
+})
+
+// Replay the user's edit against the settings read under the storage lock.
+// Keep the submitted input even if another setting changed before the write.
+export const applyEditorEdit = (state: EditorState, event: EditorEvent, latest: VideoSpeedSettings): VideoSpeedSettings => {
+  const refreshed = reduceEditor(state, { type: 'settings-changed', settings: latest }).state
+  const { effect } = reduceEditor({ ...refreshed, draftNumbers: state.draftNumbers }, event)
+  if (!effect) throw new Error('Edit conflicts with the current settings')
+  return effect.settings
+}
 
 export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTransition => {
   switch (event.type) {
     case 'settings-changed': {
-      const recordingDraft =
-        state.recordingAction &&
-        state.recordingDraft &&
-        !state.recordingDraftDirty
-          ? structuredClone(event.settings.bindings[state.recordingAction])
-          : state.recordingDraft
-      const shortcutConflict =
-        state.recordingAction && recordingDraft
-          ? findShortcutConflict(event.settings, state.recordingAction, recordingDraft)
-          : null
-      return {
-        state: {
-          ...withSettings(state, event.settings),
-          recordingDraft,
-          shortcutConflict,
-        },
+      const saved = state.recordingAction && getShortcut(event.settings, state.recordingAction)
+      if (state.recordingAction && !state.recordingNew && !saved) {
+        return { state: clearRecordingState(withSettings(state, event.settings)) }
       }
+      const recordingDraft = state.recordingDraftDirty ? state.recordingDraft : saved?.bindings ?? []
+      return { state: { ...withSettings(state, event.settings), recordingDraft } }
     }
     case 'patch-settings':
       return save(state, { ...state.settings, ...event.changes })
@@ -211,116 +229,123 @@ export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTran
       return save(state, normalizeSettings({ ...state.settings, [event.id]: value }))
     }
     case 'start-recording':
+    case 'add-preferred-speed': {
+      const isNew = event.type === 'add-preferred-speed'
+      const id = isNew ? event.id : event.action
+      const saved = getShortcut(state.settings, id)
+      if (!isNew && !saved) return { state }
+      return {
+        state: {
+          ...clearRecordingState(state),
+          recordingAction: id,
+          recordingNew: isNew,
+          recordingDraft: saved?.bindings ?? [],
+          initialBindings: saved?.bindings ?? [],
+          initialSpeed: saved?.speed ?? null,
+        },
+      }
+    }
+    case 'set-recording-speed':
       return {
         state: {
           ...state,
-          recordingAction: event.action,
-          recordingDraft: structuredClone(state.settings.bindings[event.action]),
-          recordingDraftDirty: false,
-          recordingRestoresEnabled: false,
+          recordingSpeedDraft: event.value,
           recordingRevision: state.recordingRevision + 1,
           recordingSaveFailed: false,
-          shortcutConflict: null,
         },
       }
     case 'cancel-recording':
       return { state: clearRecordingState(state) }
-    case 'capture-binding': {
-      if (!state.recordingAction || !event.binding) return { state }
-      const conflict = findShortcutConflict(state.settings, state.recordingAction, event.binding)
+    case 'capture-bindings':
+      if (!state.recordingAction || event.bindings.length > MAX_SHORTCUT_KEYS) return { state }
       return {
         state: {
           ...state,
-          recordingDraft: event.binding,
+          recordingDraft: event.bindings,
           recordingDraftDirty: true,
           recordingRevision: state.recordingRevision + 1,
           recordingSaveFailed: false,
-          shortcutConflict: conflict,
         },
       }
-    }
     case 'restore-recording':
       if (!state.recordingAction) return { state }
       return {
         state: {
           ...state,
-          recordingDraft: structuredClone(state.settings.bindings[state.recordingAction]),
-          recordingDraftDirty: false,
+          recordingDraft: state.initialBindings,
+          recordingSpeedDraft: state.initialSpeed === null ? null : String(state.initialSpeed),
+          recordingDraftDirty: true,
           recordingRestoresEnabled: false,
           recordingRevision: state.recordingRevision + 1,
           recordingSaveFailed: false,
-          shortcutConflict: null,
         },
       }
     case 'save-recording': {
-      if (!state.recordingAction || !state.recordingDraft) {
-        return { state }
-      }
-      const conflict = findShortcutConflict(
-        state.settings,
-        state.recordingAction,
-        state.recordingDraft
-      )
-      if (conflict) {
-        if (conflict === state.shortcutConflict) return { state }
-        return {
-          state: {
-            ...state,
-            shortcutConflict: conflict,
-          },
+      const { recordingAction: id, recordingDraft, settings } = state
+      if (!id) return { state }
+      const field = recordingSpeedField(state)
+      if (field && !field.valid) return { state }
+      if (recordingErrors(state).some(Boolean)) return { state }
+      const bindings = recordingDraft.filter(key => key !== null)
+      let next: VideoSpeedSettings
+      if (isPreferredSpeedId(id)) {
+        const existing = settings.preferredSpeeds.find(entry => entry.id === id)
+        if (!field || (!existing && !state.recordingNew)) return { state }
+        const entry = { id, speed: Number(field.value), bindings, enabled: existing?.enabled ?? true }
+        next = {
+          ...settings,
+          preferredSpeeds: existing
+            ? settings.preferredSpeeds.map(item => item.id === id ? entry : item)
+            : [...settings.preferredSpeeds, entry],
         }
-      }
-      const transition = save(
-        { ...state, recordingSaveFailed: false },
-        {
-          ...state.settings,
-          bindings: {
-            ...state.settings.bindings,
-            [state.recordingAction]: state.recordingDraft,
-          },
+      } else {
+        next = {
+          ...settings,
+          targetSpeed: field ? Number(field.value) : settings.targetSpeed,
+          bindings: { ...settings.bindings, [id]: bindings },
           shortcutEnabled: state.recordingRestoresEnabled
-            ? {
-                ...state.settings.shortcutEnabled,
-                [state.recordingAction]: DEFAULT_SETTINGS.shortcutEnabled[state.recordingAction],
-              }
-            : state.settings.shortcutEnabled,
+            ? { ...settings.shortcutEnabled, [id]: DEFAULT_SETTINGS.shortcutEnabled[id] }
+            : settings.shortcutEnabled,
         }
-      )
+      }
+      const transition = save({ ...state, recordingSaveFailed: false }, normalizeSettings(next))
       return {
         ...transition,
         effect: {
           type: 'save',
           settings: transition.state.settings,
           recording: {
-            action: state.recordingAction,
-            binding: state.recordingDraft,
+            action: id,
             revision: state.recordingRevision,
           },
         },
       }
     }
     case 'reset-shortcut': {
-      const defaultBinding = DEFAULT_SETTINGS.bindings[event.action]
-      const conflict = findShortcutConflict(state.settings, event.action, defaultBinding)
+      const defaultBindings = DEFAULT_SETTINGS.bindings[event.action]
+      const conflict = findBoundShortcut(state.settings, defaultBindings[0], event.action)?.id
       if (conflict) {
         return {
           state: {
-            ...state,
+            ...clearRecordingState(state),
             recordingAction: event.action,
-            recordingDraft: structuredClone(defaultBinding),
+            recordingSpeedDraft: event.action === 'toggleTargetSpeed' ? String(DEFAULT_SETTINGS.targetSpeed) : null,
+            recordingDraft: defaultBindings,
+            initialBindings: state.settings.bindings[event.action],
+            initialSpeed: state.settings.targetSpeed,
             recordingDraftDirty: true,
             recordingRestoresEnabled: true,
             recordingRevision: state.recordingRevision + 1,
             recordingSaveFailed: false,
-            shortcutConflict: conflict,
           },
         }
       }
       return save(state, {
         ...state.settings,
+        targetSpeed: event.action === 'toggleTargetSpeed' ? DEFAULT_SETTINGS.targetSpeed : state.settings.targetSpeed,
         bindings: {
           ...state.settings.bindings,
-          [event.action]: structuredClone(defaultBinding),
+          [event.action]: defaultBindings,
         },
         shortcutEnabled: {
           ...state.settings.shortcutEnabled,
@@ -328,89 +353,30 @@ export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTran
         },
       })
     }
-    case 'set-site-rules-draft':
-      return {
-        state: {
-          ...state,
-          siteRulesDraft: event.value,
-          siteRulesError: null,
-        },
+    case 'toggle-shortcut':
+      if (isPreferredSpeedId(event.id)) {
+        return save(state, {
+          ...state.settings,
+          preferredSpeeds: state.settings.preferredSpeeds.map(entry =>
+            entry.id === event.id ? { ...entry, enabled: event.enabled } : entry),
+        })
       }
-    case 'add-site-rules': {
-      const rule = event.rule ?? {
-        enabled: false,
-        targetSpeed: null,
-        showIndicator: null,
-      }
-      const drafts = state.siteRulesDraft
-        .split(/\r?\n/)
-        .map((value, index) => ({ value: value.trim(), line: index + 1 }))
-        .filter(draft => Boolean(draft.value))
-      if (drafts.length === 0) {
-        return { state: { ...state, siteRulesError: { key: 'invalid', line: 1 } } }
-      }
-
-      const normalizedDrafts = drafts.map(draft => ({
-        ...draft,
-        host: normalizeHostname(draft.value),
-      }))
-      const invalidDraft = normalizedDrafts.find(draft => !draft.host)
-      if (invalidDraft) {
-        return {
-          state: {
-            ...state,
-            siteRulesError: { key: 'invalid', line: invalidDraft.line },
-          },
-        }
-      }
-
-      const existingHosts = new Set(state.settings.siteRules.map(entry => entry.host))
-      const seenHosts = new Set<string>()
-      const duplicateDraft = normalizedDrafts.find(draft => {
-        const host = draft.host as string
-        if (existingHosts.has(host) || seenHosts.has(host)) return true
-        seenHosts.add(host)
-        return false
-      })
-      if (duplicateDraft) {
-        return {
-          state: {
-            ...state,
-            siteRulesError: { key: 'duplicate', line: duplicateDraft.line },
-          },
-        }
-      }
-
-      const normalizedHosts = normalizedDrafts.map(draft => draft.host as string)
-      const transition = save(state, {
-        ...state.settings,
-        siteRules: [
-          ...state.settings.siteRules,
-          ...normalizedHosts.map(host => ({
-            host,
-            ...rule,
-          })),
-        ],
-      })
-      return {
-        state: { ...transition.state, siteRulesError: null },
-        effect: transition.effect
-          ? { ...transition.effect, siteRulesDraft: state.siteRulesDraft }
-          : undefined,
-      }
-    }
-    case 'toggle-site-rule':
       return save(state, {
         ...state.settings,
-        siteRules: state.settings.siteRules.map(entry =>
-          entry.host === event.host ? { ...entry, enabled: event.enabled } : entry
-        ),
+        shortcutEnabled: { ...state.settings.shortcutEnabled, [event.id]: event.enabled },
       })
+    case 'remove-preferred-speed':
+      return save(state, normalizeSettings({
+        ...state.settings,
+        preferredSpeeds: state.settings.preferredSpeeds.filter(entry => entry.id !== event.id),
+      }))
     case 'patch-site-rule':
       return save(state, normalizeSettings({
         ...state.settings,
         siteRules: state.settings.siteRules.map(entry =>
-          entry.host === event.host ? { ...entry, ...event.changes } : entry
+          entry.host === event.host
+            ? { ...entry, ...(typeof event.changes === 'function' ? event.changes(entry) : event.changes) }
+            : entry
         ),
       }))
     case 'patch-site-rules': {
@@ -440,10 +406,6 @@ export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTran
         state: {
           ...nextState,
           statusKey: 'autoSave',
-          siteRulesDraft:
-            event.siteRulesDraft !== undefined && state.siteRulesDraft === event.siteRulesDraft
-              ? ''
-              : state.siteRulesDraft,
         },
       }
     }
@@ -462,8 +424,6 @@ export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTran
         state: {
           ...clearRecordingState(withSettings(state, event.settings)),
           statusKey: 'autoSave',
-          siteRulesDraft: '',
-          siteRulesError: null,
         },
       }
     case 'reset-section': {
@@ -474,18 +434,19 @@ export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTran
             minimumSpeed: DEFAULT_SETTINGS.minimumSpeed,
             maximumSpeed: DEFAULT_SETTINGS.maximumSpeed,
             speedStep: DEFAULT_SETTINGS.speedStep,
-            targetSpeed: DEFAULT_SETTINGS.targetSpeed,
             holdSpeed: DEFAULT_SETTINGS.holdSpeed,
             holdDelayMs: DEFAULT_SETTINGS.holdDelayMs,
           })
         case 'shortcuts':
           return save(
             clearRecordingState(state),
-            {
+            normalizeSettings({
               ...state.settings,
               bindings: structuredClone(DEFAULT_SETTINGS.bindings),
               shortcutEnabled: structuredClone(DEFAULT_SETTINGS.shortcutEnabled),
-            }
+              targetSpeed: DEFAULT_SETTINGS.targetSpeed,
+              preferredSpeeds: [],
+            })
           )
         case 'appearance':
           return save(state, {

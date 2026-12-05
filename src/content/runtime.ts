@@ -1,7 +1,8 @@
-import { bindingsEqual } from '../shared/keys'
 import { DEFAULT_SETTINGS } from '../shared/settings'
+import type { MediaAction } from '../shared/media-keys'
+import { findBoundShortcut, type Shortcut } from '../shared/shortcuts'
 import { resolveNextSpeed } from '../shared/speed'
-import { SHORTCUT_ACTIONS, type KeyBinding, type VideoSpeedSettings } from '../shared/types'
+import type { KeyBinding, VideoSpeedSettings } from '../shared/types'
 
 export type RuntimeVideo = {
   element: HTMLVideoElement
@@ -12,11 +13,12 @@ export type RuntimeVideo = {
 export type RuntimeInput =
   | {
       type: 'keydown'
+      mediaAction?: MediaAction
       binding: KeyBinding
       repeat: boolean
       isTypingTarget: boolean
       isSiteBlocked: boolean
-      video: RuntimeVideo | null
+      resolveVideo: () => RuntimeVideo | null
     }
   | { type: 'keyup'; code: string }
   | { type: 'hold-delay-elapsed'; holdId: number }
@@ -27,8 +29,8 @@ export type RuntimeEffect =
   | { type: 'intercept' }
   | { type: 'schedule-hold'; holdId: number; delayMs: number }
   | { type: 'cancel-hold'; holdId: number }
-  | { type: 'play'; video: RuntimeVideo }
-  | { type: 'pause'; video: RuntimeVideo }
+  | { type: 'play'; video: RuntimeVideo; showIndicator?: boolean }
+  | { type: 'pause'; video: RuntimeVideo; showIndicator?: boolean }
   | { type: 'toggle-playback'; video: RuntimeVideo; showIndicator: boolean }
   | {
       type: 'set-speed'
@@ -53,19 +55,6 @@ export type ContentShortcutRuntime = {
   dispatch: (input: RuntimeInput) => RuntimeEffect[]
 }
 
-export const shouldResolveShortcutTarget = (
-  settings: VideoSpeedSettings,
-  binding: KeyBinding,
-  isTypingTarget: boolean,
-  isSiteBlocked: boolean
-): boolean =>
-  settings.enabled &&
-  !isTypingTarget &&
-  !isSiteBlocked &&
-  SHORTCUT_ACTIONS.some(
-    action => settings.shortcutEnabled[action] && bindingsEqual(binding, settings.bindings[action])
-  )
-
 const setSpeedEffect = (
   settings: VideoSpeedSettings,
   video: RuntimeVideo,
@@ -86,7 +75,7 @@ export const createContentShortcutRuntime = (
   let settings = initialSettings
   let settingsReady = false
   let holdState: HoldState | null = null
-  let consumedHoldKeyupCode: string | null = null
+  const consumedHoldKeys = new Set<string>()
   let nextHoldId = 1
 
   const restoreActiveHold = (current: HoldState): RuntimeEffect[] => {
@@ -110,15 +99,12 @@ export const createContentShortcutRuntime = (
     return effects
   }
 
-  const beginHold = (input: Extract<RuntimeInput, { type: 'keydown' }>): RuntimeEffect[] => {
-    if (holdState || input.repeat || !input.video) return []
-
-    const video = input.video
+  const beginHold = (video: RuntimeVideo, bindingCode: string): RuntimeEffect[] => {
     const holdId = nextHoldId++
     holdState = {
       id: holdId,
       video,
-      bindingCode: input.binding.code,
+      bindingCode,
       originalSpeed:
         Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1,
       wasPaused: video.paused,
@@ -134,21 +120,21 @@ export const createContentShortcutRuntime = (
   const completeHold = (code: string): RuntimeEffect[] => {
     const current = holdState
     if (!current || current.bindingCode !== code) {
-      if (consumedHoldKeyupCode !== code) return []
-      consumedHoldKeyupCode = null
-      return [{ type: 'intercept' }]
+      return consumedHoldKeys.delete(code) ? [{ type: 'intercept' }] : []
     }
 
     holdState = null
-    consumedHoldKeyupCode = null
     const effects: RuntimeEffect[] = [
       { type: 'intercept' },
       { type: 'cancel-hold', holdId: current.id },
     ]
 
     if (!current.active) {
+      // Dedicated transport keys keep their direction on a short press.
+      const playback = code === 'MediaPlay' ? 'play'
+        : code === 'MediaPause' || code === 'MediaStop' ? 'pause' : 'toggle-playback'
       effects.push({
-        type: 'toggle-playback',
+        type: playback,
         video: current.video,
         showIndicator: settings.showIndicator,
       })
@@ -172,12 +158,57 @@ export const createContentShortcutRuntime = (
     return effects
   }
 
+  const applyShortcut = (
+    shortcut: Shortcut, input: Extract<RuntimeInput, { type: 'keydown' }>, video: RuntimeVideo
+  ): RuntimeEffect[] => {
+    if (shortcut.id === 'holdSpeed') {
+      const direction = input.mediaAction
+      if (!direction) return beginHold(video, input.binding.code)
+      if (input.repeat) return [{ type: 'intercept' }]
+      const playback = direction === 'play' ? 'play'
+        : direction === 'pause' || direction === 'stop' ? 'pause' : 'toggle-playback'
+      return [{ type: 'intercept' }, { type: playback, video, showIndicator: settings.showIndicator }]
+    }
+
+    if (shortcut.id === 'speedUp') {
+      return [
+        { type: 'intercept' },
+        setSpeedEffect(settings, video, resolveNextSpeed(video.playbackRate, 1, settings), {
+          updateDefaultPlaybackRate: true,
+        }),
+      ]
+    }
+
+    if (shortcut.id === 'speedDown') {
+      return [
+        { type: 'intercept' },
+        setSpeedEffect(settings, video, resolveNextSpeed(video.playbackRate, -1, settings), {
+          updateDefaultPlaybackRate: true,
+        }),
+      ]
+    }
+
+    if (shortcut.id === 'speedReset') {
+      return [
+        { type: 'intercept' },
+        setSpeedEffect(settings, video, 1, { updateDefaultPlaybackRate: true }),
+      ]
+    }
+
+    if (shortcut.speed !== undefined) {
+      if (input.repeat) return [{ type: 'intercept' }]
+      return [
+        { type: 'intercept' },
+        setSpeedEffect(settings, video, shortcut.speed, { updateDefaultPlaybackRate: true }),
+      ]
+    }
+
+    return []
+  }
+
   const handleKeydown = (
     input: Extract<RuntimeInput, { type: 'keydown' }>
   ): RuntimeEffect[] => {
-    const matches = (action: keyof VideoSpeedSettings['bindings']): boolean =>
-      settings.shortcutEnabled[action] && bindingsEqual(input.binding, settings.bindings[action])
-
     if (
       !settingsReady ||
       !settings.enabled ||
@@ -187,80 +218,37 @@ export const createContentShortcutRuntime = (
       return []
     }
 
-    if (holdState && input.binding.code === holdState.bindingCode) {
+    // Media Session must yield to the site's handler if there is no ready player.
+    // Physical key repeats already owned by a hold need no target lookup.
+    const ownedKey = holdState?.bindingCode === input.binding.code || consumedHoldKeys.has(input.binding.code)
+    if (ownedKey) {
+      return !input.mediaAction || input.resolveVideo() ? [{ type: 'intercept' }] : []
+    }
+
+    const shortcut = findBoundShortcut(settings, input.binding)
+    if (!shortcut) return []
+    const mediaVideo = input.mediaAction ? input.resolveVideo() : null
+    if (input.mediaAction && !mediaVideo) return []
+
+    if (holdState && shortcut.id === 'holdSpeed') {
+      if (!input.mediaAction) consumedHoldKeys.add(input.binding.code)
       return [{ type: 'intercept' }]
     }
+    if (input.repeat && shortcut.id === 'holdSpeed' && !input.mediaAction) return []
 
-    if (consumedHoldKeyupCode === input.binding.code) {
-      return [{ type: 'intercept' }]
+    const previousHold = holdState
+    const effects: RuntimeEffect[] = []
+    if (previousHold) {
+      consumedHoldKeys.add(previousHold.bindingCode)
+      effects.push(...restoreHold())
     }
-
-    if (
-      holdState &&
-      (matches('speedUp') ||
-        matches('speedDown') ||
-        matches('speedReset') ||
-        matches('toggleTargetSpeed'))
-    ) {
-      const current = holdState
-      consumedHoldKeyupCode = current.bindingCode
-      const effects = restoreHold()
-      const restoredVideo: RuntimeVideo = {
-        ...current.video,
-        playbackRate: current.originalSpeed,
-        paused: current.wasPaused,
-      }
-      const replacementVideo =
-        input.video?.element === current.video.element ? restoredVideo : input.video
-
-      return [
-        ...effects,
-        ...handleKeydown({
-          ...input,
-          video: replacementVideo,
-        }),
-      ]
+    if (input.repeat && shortcut.id === 'speedReset') return effects
+    let video = mediaVideo ?? input.resolveVideo()
+    if (!video) return effects
+    if (previousHold && video.element === previousHold.video.element) {
+      video = { ...video, playbackRate: previousHold.originalSpeed, paused: previousHold.wasPaused }
     }
-
-    const video = input.video
-    if (!video) return []
-
-    if (matches('holdSpeed')) return beginHold(input)
-
-    if (matches('speedUp')) {
-      return [
-        { type: 'intercept' },
-        setSpeedEffect(settings, video, resolveNextSpeed(video.playbackRate, 1, settings), {
-          updateDefaultPlaybackRate: true,
-        }),
-      ]
-    }
-
-    if (matches('speedDown')) {
-      return [
-        { type: 'intercept' },
-        setSpeedEffect(settings, video, resolveNextSpeed(video.playbackRate, -1, settings), {
-          updateDefaultPlaybackRate: true,
-        }),
-      ]
-    }
-
-    if (!input.repeat && matches('speedReset')) {
-      return [
-        { type: 'intercept' },
-        setSpeedEffect(settings, video, 1, { updateDefaultPlaybackRate: true }),
-      ]
-    }
-
-    if (matches('toggleTargetSpeed')) {
-      if (input.repeat) return [{ type: 'intercept' }]
-      return [
-        { type: 'intercept' },
-        setSpeedEffect(settings, video, settings.targetSpeed, { updateDefaultPlaybackRate: true }),
-      ]
-    }
-
-    return []
+    return [...effects, ...applyShortcut(shortcut, input, video)]
   }
 
   const dispatch = (input: RuntimeInput): RuntimeEffect[] => {
@@ -273,12 +261,13 @@ export const createContentShortcutRuntime = (
         return activateHold(input.holdId)
       case 'focus-lost': {
         const effects = restoreHold()
-        consumedHoldKeyupCode = null
+        consumedHoldKeys.clear()
         return effects
       }
       case 'settings-changed': {
         const effects = [...restoreHold(), { type: 'hide-indicator' } as RuntimeEffect]
         settings = input.settings
+        if (!settings.enabled) consumedHoldKeys.clear()
         if (input.ready) settingsReady = true
         return effects
       }

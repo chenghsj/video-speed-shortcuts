@@ -54,6 +54,14 @@ export default defineManifest(({ mode }) => {
     content_scripts: [
       {
         matches: ['<all_urls>'],
+        js: ['src/content/media-session-bridge.iife.ts'],
+        world: 'MAIN',
+        run_at: 'document_start',
+        all_frames: true,
+        match_about_blank: true,
+      },
+      {
+        matches: ['<all_urls>'],
         js: ['src/content/index.ts'],
         run_at: 'document_start',
         all_frames: true,

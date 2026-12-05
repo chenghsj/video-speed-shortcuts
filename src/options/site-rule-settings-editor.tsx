@@ -1,48 +1,36 @@
-import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { Switch } from '../components/ui/switch'
 import type { TranslationKey } from '../shared/i18n'
-import { NUMERIC_SETTING_CONSTRAINTS } from '../shared/numeric-settings'
+import {
+  createSiteSpeedDraft, isSiteSpeedDraftValid, siteSpeedChanges, SiteSpeedFields,
+  type SiteSpeedDraft,
+} from './site-speed-fields'
+import type { SpeedShortcut } from '../shared/shortcuts'
 import type { SiteRule } from '../shared/types'
 
 type Translate = (key: TranslationKey, values?: Record<string, string | number>) => string
 
 export type SiteRuleSettingsDraft = {
   shortcutsEnabled: boolean
-  speedMode: 'inherit' | 'custom'
-  targetSpeed: string
+  speeds: SiteSpeedDraft
   indicator: 'inherit' | 'show' | 'hide'
 }
 
 export const createSiteRuleSettingsDraft = (
-  rule: Pick<SiteRule, 'enabled' | 'targetSpeed' | 'showIndicator'>,
-  globalTargetSpeed: number
+  rule: Omit<SiteRule, 'host'>
 ): SiteRuleSettingsDraft => ({
   shortcutsEnabled: !rule.enabled,
-  speedMode: rule.targetSpeed == null ? 'inherit' : 'custom',
-  targetSpeed: String(rule.targetSpeed ?? globalTargetSpeed),
+  speeds: createSiteSpeedDraft(rule),
   indicator: rule.showIndicator == null ? 'inherit' : rule.showIndicator ? 'show' : 'hide',
 })
 
-export const requiresCustomTargetSpeed = (draft: SiteRuleSettingsDraft): boolean =>
-  draft.shortcutsEnabled && draft.speedMode === 'custom'
-
 export const isSiteRuleSettingsDraftValid = (
-  draft: SiteRuleSettingsDraft,
-  minimumSpeed: number
-): boolean => {
-  if (!requiresCustomTargetSpeed(draft)) return true
-  const targetSpeed = Number(draft.targetSpeed)
-  return Number.isFinite(targetSpeed)
-    && targetSpeed >= minimumSpeed
-    && targetSpeed <= NUMERIC_SETTING_CONSTRAINTS.targetSpeed.max
-}
+  draft: SiteRuleSettingsDraft, minimumSpeed: number, shortcuts: SpeedShortcut[]
+): boolean => !draft.shortcutsEnabled || isSiteSpeedDraftValid(draft.speeds, minimumSpeed, shortcuts)
 
-const enabledRuleSettings = (
-  draft: SiteRuleSettingsDraft
-): Pick<SiteRule, 'targetSpeed' | 'showIndicator'> => ({
-  targetSpeed: draft.speedMode === 'inherit' ? null : Number(draft.targetSpeed),
+const enabledRuleSettings = (draft: SiteRuleSettingsDraft) => ({
+  ...siteSpeedChanges(draft.speeds),
   showIndicator: draft.indicator === 'inherit' ? null : draft.indicator === 'show',
 })
 
@@ -62,6 +50,7 @@ export const createBatchSiteRuleChanges = (
 
 type SiteRuleSettingsEditorProps = {
   idPrefix: string
+  shortcuts: SpeedShortcut[]
   draft: SiteRuleSettingsDraft
   minimumSpeed: number
   t: Translate
@@ -70,16 +59,12 @@ type SiteRuleSettingsEditorProps = {
 
 export const SiteRuleSettingsEditor = ({
   idPrefix,
+  shortcuts,
   draft,
   minimumSpeed,
   t,
   onChange,
 }: SiteRuleSettingsEditorProps) => {
-  const targetSpeed = Number(draft.targetSpeed)
-  const targetSpeedIsValid = Number.isFinite(targetSpeed)
-    && targetSpeed >= minimumSpeed
-    && targetSpeed <= NUMERIC_SETTING_CONSTRAINTS.targetSpeed.max
-  const customTargetSpeedIsRequired = requiresCustomTargetSpeed(draft)
   const patchDraft = (changes: Partial<SiteRuleSettingsDraft>) => {
     onChange({ ...draft, ...changes })
   }
@@ -98,47 +83,14 @@ export const SiteRuleSettingsEditor = ({
         />
       </div>
 
-      <div className={!draft.shortcutsEnabled ? 'opacity-45' : ''}>
-        <Label htmlFor={`${idPrefix}-speed-mode`}>{t('targetSpeed')}</Label>
-        <div className="mt-1.5 flex items-center gap-2">
-          <Select
-            disabled={!draft.shortcutsEnabled}
-            value={draft.speedMode}
-            onValueChange={speedMode => patchDraft({ speedMode: speedMode as 'inherit' | 'custom' })}
-          >
-            <SelectTrigger id={`${idPrefix}-speed-mode`} className="h-9 flex-1">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="inherit">{t('followGeneralSettings')}</SelectItem>
-              <SelectItem value="custom">{t('custom')}</SelectItem>
-            </SelectContent>
-          </Select>
-          {draft.speedMode === 'custom' ? (
-            <Input
-              type="number"
-              min={minimumSpeed}
-              max={NUMERIC_SETTING_CONSTRAINTS.targetSpeed.max}
-              step={NUMERIC_SETTING_CONSTRAINTS.targetSpeed.step}
-              value={draft.targetSpeed}
-              disabled={!draft.shortcutsEnabled}
-              aria-label={t('targetSpeed')}
-              aria-invalid={!targetSpeedIsValid}
-              className="h-9 w-28"
-              onChange={event => patchDraft({ targetSpeed: event.target.value })}
-              onWheel={event => event.currentTarget.blur()}
-            />
-          ) : null}
-        </div>
-        {customTargetSpeedIsRequired && !targetSpeedIsValid ? (
-          <p className="mt-1.5 text-xs text-destructive" role="alert">
-            {t('siteTargetSpeedInvalid', {
-              minimum: minimumSpeed,
-              maximum: NUMERIC_SETTING_CONSTRAINTS.targetSpeed.max,
-            })}
-          </p>
-        ) : null}
-      </div>
+      <SiteSpeedFields
+        shortcuts={shortcuts}
+        draft={draft.speeds}
+        minimumSpeed={minimumSpeed}
+        disabled={!draft.shortcutsEnabled}
+        t={t}
+        onChange={(id, value) => patchDraft({ speeds: { ...draft.speeds, [id]: value } })}
+      />
 
       <div className={!draft.shortcutsEnabled ? 'opacity-45' : ''}>
         <Label htmlFor={`${idPrefix}-indicator`}>{t('indicator')}</Label>

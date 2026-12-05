@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective date:** August 9, 2026
+**Effective date:** December 5, 2026
 
 Video Speed Shortcuts is designed to control HTML5 video playback entirely within the browser. This policy explains what information the extension handles and how it is stored.
 
@@ -21,7 +21,7 @@ The extension stores only the settings needed to provide its features:
 - interface language and theme; and
 - hostnames the user explicitly adds to the site scope list.
 
-These settings are stored through the browser's `storage.sync` API. If browser synchronization is enabled, the browser provider may synchronize the settings between browsers signed in to the same account. This synchronization is controlled by the browser and its provider and is subject to the provider's privacy policy. Video Speed Shortcuts does not operate or receive data from that synchronization service.
+These settings are stored through the browser's `storage.sync` API. The extension also keeps the last complete settings in the browser's local extension storage for recovery from incomplete updates. If browser synchronization is enabled, the browser provider may synchronize the settings between browsers signed in to the same account. This synchronization is controlled by the browser and its provider and is subject to the provider's privacy policy. Video Speed Shortcuts does not operate or receive data from that synchronization service.
 
 ## Website access
 

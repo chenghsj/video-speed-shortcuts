@@ -44,7 +44,7 @@ const refreshShadowRootCache = (targetDocument: Document): ShadowRootCache => {
   return cache
 }
 
-const findVideos = (targetDocument: Document, refreshShadowRoots: boolean): HTMLVideoElement[] => {
+export const findVideoRoots = (targetDocument: Document, refreshShadowRoots = true): (Document | ShadowRoot)[] => {
   let cache = shadowRootsByDocument.get(targetDocument)
   if (
     refreshShadowRoots ||
@@ -55,19 +55,19 @@ const findVideos = (targetDocument: Document, refreshShadowRoots: boolean): HTML
     cache = refreshShadowRootCache(targetDocument)
   }
 
-  const roots = cache.roots.filter(
-    root => root.host.isConnected
-  )
-  return [targetDocument, ...roots].flatMap(root =>
-    Array.from(root.querySelectorAll<HTMLVideoElement>('video'))
-  )
+  return [targetDocument, ...cache.roots]
 }
+
+export const findActiveVideoInRoots = (roots: (Document | ShadowRoot)[], minimumReadyState = 0): HTMLVideoElement | null =>
+  roots.flatMap(root => Array.from(root.querySelectorAll('video')))
+    .filter(video => video.readyState >= minimumReadyState)
+    .reduce<HTMLVideoElement | null>(
+      (best, video) => (!best || scoreVideo(video) > scoreVideo(best) ? video : best),
+      null
+    )
 
 export const findActiveVideo = (
   targetDocument: Document = document,
   refreshShadowRoots = true
 ): HTMLVideoElement | null =>
-  findVideos(targetDocument, refreshShadowRoots).reduce<HTMLVideoElement | null>(
-    (best, video) => (!best || scoreVideo(video) > scoreVideo(best) ? video : best),
-    null
-  )
+  findActiveVideoInRoots(findVideoRoots(targetDocument, refreshShadowRoots))

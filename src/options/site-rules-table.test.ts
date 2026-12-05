@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import type { SpeedShortcut } from '../shared/shortcuts'
 import type { SiteRule } from '../shared/types'
 import {
   createBatchSiteRuleChanges,
   createNewSiteRule,
-  requiresCustomTargetSpeed,
+  createSiteRuleSettingsDraft,
+  isSiteRuleSettingsDraftValid,
 } from './site-rule-settings-editor'
 import { getSelectedSiteRules } from './site-rules-table'
 
@@ -18,39 +20,35 @@ describe('site rule selection', () => {
       .toEqual([entries[1], entries[0]])
   })
 
-  it('does not require a disabled custom-speed field', () => {
-    expect(requiresCustomTargetSpeed({
-      shortcutsEnabled: false,
-      speedMode: 'custom',
-      targetSpeed: '',
-      indicator: 'show',
-    })).toBe(false)
-    expect(requiresCustomTargetSpeed({
+  const shortcuts: SpeedShortcut[] = [
+    { id: 'toggleTargetSpeed', speed: 2, bindings: [], enabled: true },
+    { id: 'preferred-speed:lecture', speed: 3, bindings: [], enabled: true },
+  ]
+
+  it('validates each override only while site shortcuts are enabled', () => {
+    const draft = {
       shortcutsEnabled: true,
-      speedMode: 'custom',
-      targetSpeed: '2',
-      indicator: 'show',
-    })).toBe(true)
-    expect(createBatchSiteRuleChanges({
-      shortcutsEnabled: false,
-      speedMode: 'custom',
-      targetSpeed: '',
-      indicator: 'show',
-    })).toEqual({
-      enabled: true,
-    })
+      speeds: { toggleTargetSpeed: '', 'preferred-speed:lecture': '5' },
+      indicator: 'show' as const,
+    }
+    expect(isSiteRuleSettingsDraftValid(draft, 0.25, shortcuts)).toBe(false)
+    const disabled = { ...draft, shortcutsEnabled: false }
+    expect(isSiteRuleSettingsDraftValid(disabled, 0.25, shortcuts)).toBe(true)
+    expect(createBatchSiteRuleChanges(disabled)).toEqual({ enabled: true })
+    expect(createNewSiteRule(disabled)).toEqual({ enabled: true, targetSpeed: null, showIndicator: null })
   })
 
-  it('creates a new rule from the shared settings draft', () => {
-    expect(createNewSiteRule({
-      shortcutsEnabled: true,
-      speedMode: 'custom',
-      targetSpeed: '2.5',
-      indicator: 'hide',
-    })).toEqual({
-      enabled: false,
-      targetSpeed: 2.5,
-      showIndicator: false,
-    })
+  it('round-trips individual multipliers and clears only the emptied entries', () => {
+    const rule = {
+      enabled: false, targetSpeed: 2.5, showIndicator: false,
+      preferredSpeedOverrides: { 'preferred-speed:lecture': 1.75 },
+    }
+    const draft = createSiteRuleSettingsDraft(rule)
+    expect(isSiteRuleSettingsDraftValid(draft, 0.25, shortcuts)).toBe(true)
+    expect(createNewSiteRule(draft)).toEqual(rule)
+    expect(createBatchSiteRuleChanges({ ...draft, speeds: { ...draft.speeds, 'preferred-speed:lecture': '' } }))
+      .toEqual({ ...rule, preferredSpeedOverrides: {} })
+    expect(createBatchSiteRuleChanges({ ...draft, speeds: { ...draft.speeds, toggleTargetSpeed: '' } }))
+      .toEqual({ ...rule, targetSpeed: null })
   })
 })

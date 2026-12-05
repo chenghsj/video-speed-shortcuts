@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '../components/ui/card'
 import { Checkbox } from '../components/ui/checkbox'
@@ -21,9 +21,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from '../components/ui/dialog'
 import { Input } from '../components/ui/input'
-import { Label } from '../components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { Switch } from '../components/ui/switch'
 import {
@@ -34,21 +34,18 @@ import {
   TableHeader,
   TableRow,
 } from '../components/ui/table'
-import { Textarea } from '../components/ui/textarea'
 import type { TranslationKey } from '../shared/i18n'
-import { NUMERIC_SETTING_CONSTRAINTS } from '../shared/numeric-settings'
-import type { SiteRule } from '../shared/types'
-import { BatchEditSiteRulesDialog } from './batch-edit-site-rules-dialog'
-import type { EditorSiteRuleError, NewSiteRule } from './editor'
 import {
-  createNewSiteRule,
-  createSiteRuleSettingsDraft,
-  isSiteRuleSettingsDraftValid,
-  SiteRuleSettingsEditor,
-} from './site-rule-settings-editor'
+  createSiteSpeedDraft, isSiteSpeedDraftValid, siteSpeedChanges, SiteSpeedFields, type SiteSpeedDraft,
+} from './site-speed-fields'
+import type { SpeedShortcut } from '../shared/shortcuts'
+import type { SiteRule } from '../shared/types'
+import { SiteRuleDialog } from './site-rule-dialog'
+import type { NewSiteRule, SiteRuleEdit } from './editor'
+import { SiteSpeedPreview } from './site-speed-preview'
 
 type Translate = (key: TranslationKey, values?: Record<string, string | number>) => string
-type StatusFilter = 'all' | 'active' | 'disabled'
+type StatusFilter = 'all' | 'active' | 'paused'
 type SortKey = 'host' | 'status'
 type SortDirection = 'asc' | 'desc'
 
@@ -56,111 +53,75 @@ type SiteRulesTableProps = {
   active: boolean
   entries: SiteRule[]
   minimumSpeed: number
-  globalTargetSpeed: number
-  draft: string
-  error: EditorSiteRuleError | null
+  shortcuts: SpeedShortcut[]
   t: Translate
-  onDraftChange: (value: string) => void
-  onAdd: (rule: NewSiteRule) => void
-  onToggle: (host: string, enabled: boolean) => void
-  onPatch: (host: string, changes: Partial<Omit<SiteRule, 'host'>>) => void
-  onPatchMany: (hosts: string[], changes: Partial<Omit<SiteRule, 'host'>>) => void
+  onAdd: (hosts: string, rule: NewSiteRule) => Promise<void>
+  onPatch: (host: string, changes: SiteRuleEdit) => Promise<boolean>
+  onPatchMany: (hosts: string[], changes: Partial<Omit<SiteRule, 'host'>>) => Promise<boolean>
   onRemove: (hosts: string[]) => void
 }
 
-const RuleSpeedInput = ({
-  entry,
-  minimumSpeed,
-  globalTargetSpeed,
-  inheritLabel,
-  label,
-  disabled,
-  onCommit,
-}: {
+const RuleSpeedControl = ({ entry, minimumSpeed, shortcuts, t, onPatch }: {
   entry: SiteRule
   minimumSpeed: number
-  globalTargetSpeed: number
-  inheritLabel: string
-  label: string
-  disabled?: boolean
-  onCommit: (value: number | null) => void
+  shortcuts: SpeedShortcut[]
+  t: Translate
+  onPatch: (changes: SiteRuleEdit) => Promise<boolean>
 }) => {
-  const [draft, setDraft] = useState(entry.targetSpeed == null ? '' : String(entry.targetSpeed))
-
-  useEffect(() => {
-    setDraft(entry.targetSpeed == null ? '' : String(entry.targetSpeed))
-  }, [entry.targetSpeed])
+  const [open, setOpen] = useState(false)
+  const [edits, setEdits] = useState<SiteSpeedDraft>({})
+  const [saving, setSaving] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const draft = { ...createSiteSpeedDraft(entry), ...edits }
+  const count = Object.keys(entry.preferredSpeedOverrides ?? {}).length + Number(entry.targetSpeed != null)
+  const summary = count ? t('siteSpeedsCustomized', { count }) : t('followGeneralSettings')
+  const valid = isSiteSpeedDraftValid(draft, minimumSpeed, shortcuts)
 
   return (
-    <Input
-      type="number"
-      min={minimumSpeed}
-      max={NUMERIC_SETTING_CONSTRAINTS.targetSpeed.max}
-      step={0.05}
-      value={draft}
-      placeholder={`${inheritLabel} · ${globalTargetSpeed}×`}
-      title={entry.targetSpeed == null ? `${inheritLabel} · ${globalTargetSpeed}×` : undefined}
-      aria-label={`${label}: ${entry.host}`}
-      disabled={disabled}
-      className="h-8 w-20 text-xs"
-      onChange={event => setDraft(event.target.value)}
-      onWheel={event => event.currentTarget.blur()}
-      onBlur={() => {
-        const trimmed = draft.trim()
-        if (!trimmed) {
-          onCommit(null)
-          return
-        }
-        const value = Number(trimmed)
-        if (Number.isFinite(value)) onCommit(value)
-        else setDraft(entry.targetSpeed == null ? '' : String(entry.targetSpeed))
-      }}
-    />
+    <Dialog open={open} onOpenChange={next => {
+      if (saving) return
+      if (next) {
+        setEdits({})
+        setSaveFailed(false)
+      }
+      setOpen(next)
+    }}>
+      <div className={`flex gap-2 ${shortcuts.length === 1 ? 'w-fit max-w-full items-center' : 'items-start'}`}>
+        <SiteSpeedPreview entry={entry} shortcuts={shortcuts} t={t} />
+        <DialogTrigger asChild>
+          <Button variant="ghost" size="icon" className="size-7 shrink-0 text-muted-foreground"
+            title={t('edit')} aria-label={`${t('edit')} · ${entry.host} · ${t('preferredSpeedsTitle')} · ${summary}`}>
+            <Pencil aria-hidden="true" className="size-3.5" />
+          </Button>
+        </DialogTrigger>
+      </div>
+      <DialogContent showCloseButton={false} className="max-h-[calc(100vh-2rem)] overflow-y-auto p-4 sm:max-w-xl sm:p-6">
+        <DialogHeader>
+          <DialogTitle className="wrap-anywhere">{t('siteSpeedsForHost', { host: entry.host })}</DialogTitle>
+          <DialogDescription className="text-xs">{t('siteSpeedInheritHint')}</DialogDescription>
+        </DialogHeader>
+        <form className="grid gap-4" onSubmit={async event => {
+          event.preventDefault()
+          if (!valid || saving) return
+          setSaving(true)
+          setSaveFailed(false)
+          const saved = await onPatch(latest => siteSpeedChanges({ ...createSiteSpeedDraft(latest), ...edits }))
+          setSaving(false)
+          if (saved) setOpen(false)
+          else setSaveFailed(true)
+        }}>
+          <SiteSpeedFields shortcuts={shortcuts} draft={draft} minimumSpeed={minimumSpeed} t={t} disabled={saving} showSectionHeader={false}
+            onChange={(id, value) => setEdits(current => ({ ...current, [id]: value }))} />
+          {saveFailed && <p role="alert" className="text-sm text-destructive">{t('saveFailed')}</p>}
+          <DialogFooter>
+            <Button variant="outline" disabled={saving} onClick={() => setOpen(false)}>{t('cancel')}</Button>
+            <Button type="submit" disabled={!valid || saving}>{t('save')}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
-
-const RuleSpeedControl = ({
-  entry,
-  minimumSpeed,
-  globalTargetSpeed,
-  t,
-  onPatch,
-}: {
-  entry: SiteRule
-  minimumSpeed: number
-  globalTargetSpeed: number
-  t: Translate
-  onPatch: (changes: Partial<Omit<SiteRule, 'host'>>) => void
-}) => (
-  <div className={`flex items-center gap-1.5 ${entry.enabled ? 'opacity-45' : ''}`}>
-    <Select
-      disabled={entry.enabled}
-      value={entry.targetSpeed == null ? 'inherit' : 'custom'}
-      onValueChange={value => onPatch({
-        targetSpeed: value === 'inherit' ? null : globalTargetSpeed,
-      })}
-    >
-      <SelectTrigger className="h-8 w-40" aria-label={`${t('targetSpeed')}: ${entry.host}`}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="inherit">{t('followGeneralSettings')}</SelectItem>
-        <SelectItem value="custom">{t('custom')}</SelectItem>
-      </SelectContent>
-    </Select>
-    {entry.targetSpeed != null ? (
-      <RuleSpeedInput
-        entry={entry}
-        minimumSpeed={minimumSpeed}
-        globalTargetSpeed={globalTargetSpeed}
-        inheritLabel={t('followGeneralSettings')}
-        label={t('targetSpeed')}
-        disabled={entry.enabled}
-        onCommit={targetSpeed => onPatch({ targetSpeed })}
-      />
-    ) : null}
-  </div>
-)
 
 const sortEntries = (
   entries: SiteRule[],
@@ -171,7 +132,7 @@ const sortEntries = (
   return [...entries].sort((left, right) => {
     const comparison = key === 'host'
       ? left.host.localeCompare(right.host, undefined, { numeric: true, sensitivity: 'base' })
-      : Number(left.enabled) - Number(right.enabled)
+      : Number(Boolean(left.paused)) - Number(Boolean(right.paused))
     return comparison * multiplier || left.host.localeCompare(right.host)
   })
 }
@@ -182,12 +143,6 @@ const SortIcon = ({ active, direction }: { active: boolean; direction: SortDirec
     ? <ChevronUp aria-hidden="true" className="size-3.5" />
     : <ChevronDown aria-hidden="true" className="size-3.5" />
 }
-
-const createNewRuleSettingsDraft = (globalTargetSpeed: number) =>
-  createSiteRuleSettingsDraft(
-    { enabled: false, targetSpeed: null, showIndicator: null },
-    globalTargetSpeed
-  )
 
 export const getSelectedSiteRules = (
   entries: SiteRule[],
@@ -203,13 +158,9 @@ export const SiteRulesTable = ({
   active,
   entries,
   minimumSpeed,
-  globalTargetSpeed,
-  draft,
-  error,
+  shortcuts,
   t,
-  onDraftChange,
   onAdd,
-  onToggle,
   onPatch,
   onPatchMany,
   onRemove,
@@ -220,13 +171,9 @@ export const SiteRulesTable = ({
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
   const [isEditing, setIsEditing] = useState(false)
   const [isAddOpen, setIsAddOpen] = useState(false)
-  const [newRuleSettings, setNewRuleSettings] = useState(() =>
-    createNewRuleSettingsDraft(globalTargetSpeed)
-  )
   const [isDeleteConfirming, setIsDeleteConfirming] = useState(false)
   const [isBatchEditOpen, setIsBatchEditOpen] = useState(false)
   const [selectedHosts, setSelectedHosts] = useState<Set<string>>(() => new Set())
-  const previousEntryCount = useRef(entries.length)
 
   useEffect(() => {
     setIsDeleteConfirming(false)
@@ -241,18 +188,6 @@ export const SiteRulesTable = ({
   }, [active])
 
   useEffect(() => {
-    if (entries.length > previousEntryCount.current) {
-      setIsAddOpen(false)
-      setIsEditing(false)
-      setIsBatchEditOpen(false)
-      setSelectedHosts(new Set())
-      setIsDeleteConfirming(false)
-      setNewRuleSettings(createNewRuleSettingsDraft(globalTargetSpeed))
-    }
-    previousEntryCount.current = entries.length
-  }, [entries.length, globalTargetSpeed])
-
-  useEffect(() => {
     const existingHosts = new Set(entries.map(entry => entry.host))
     setSelectedHosts(current => {
       const next = new Set([...current].filter(host => existingHosts.has(host)))
@@ -265,8 +200,8 @@ export const SiteRulesTable = ({
     const matchingEntries = entries.filter(entry => {
       const matchesName = !normalizedQuery || entry.host.toLocaleLowerCase().includes(normalizedQuery)
       const matchesStatus = statusFilter === 'all'
-        || (statusFilter === 'active' && !entry.enabled)
-        || (statusFilter === 'disabled' && entry.enabled)
+        || (statusFilter === 'active' && !entry.paused)
+        || (statusFilter === 'paused' && entry.paused)
       return matchesName && matchesStatus
     })
     return sortEntries(matchingEntries, sortKey, sortDirection)
@@ -322,17 +257,6 @@ export const SiteRulesTable = ({
     })
     setIsDeleteConfirming(false)
   }
-
-  const closeAddDialog = () => {
-    setIsAddOpen(false)
-    onDraftChange('')
-    setNewRuleSettings(createNewRuleSettingsDraft(globalTargetSpeed))
-  }
-
-  const newRuleSettingsAreValid = isSiteRuleSettingsDraftValid(
-    newRuleSettings,
-    minimumSpeed
-  )
 
   return (
     <>
@@ -446,8 +370,8 @@ export const SiteRulesTable = ({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t('allStatuses')}</SelectItem>
-                  <SelectItem value="active">{t('blockedSiteDisabled')}</SelectItem>
-                  <SelectItem value="disabled">{t('blockedSiteEnabled')}</SelectItem>
+                  <SelectItem value="active">{t('ruleActive')}</SelectItem>
+                  <SelectItem value="paused">{t('rulePaused')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -474,9 +398,20 @@ export const SiteRulesTable = ({
           </div>
 
           <div className="max-h-[22rem] overflow-auto rounded-lg border [&_[data-slot=table-container]]:overflow-visible">
-            <Table className="min-w-[52rem] table-fixed">
+            <Table className="min-w-[54rem] table-fixed">
               <TableHeader className="sticky top-0 z-10 bg-card shadow-[0_1px_0_var(--border)]">
                 <TableRow className="hover:bg-card">
+                  <TableHead className="w-32 pl-4" aria-sort={ariaSort('status')}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="-ml-2 h-8 px-2"
+                      onClick={() => changeSort('status')}
+                    >
+                      <span>{t('applyRule')}</span>
+                      <SortIcon active={sortKey === 'status'} direction={sortDirection} />
+                    </Button>
+                  </TableHead>
                   {isEditing ? (
                     <TableHead
                       className="w-12 cursor-pointer p-0"
@@ -492,7 +427,7 @@ export const SiteRulesTable = ({
                       </div>
                     </TableHead>
                   ) : null}
-                  <TableHead className="w-auto pl-4" aria-sort={ariaSort('host')}>
+                  <TableHead aria-sort={ariaSort('host')}>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -503,21 +438,11 @@ export const SiteRulesTable = ({
                       <SortIcon active={sortKey === 'host'} direction={sortDirection} />
                     </Button>
                   </TableHead>
-                  <TableHead className="w-40" aria-sort={ariaSort('status')}>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="-ml-2 h-8 px-2"
-                      onClick={() => changeSort('status')}
-                    >
-                      <span>{t('status')}</span>
-                      <SortIcon active={sortKey === 'status'} direction={sortDirection} />
-                    </Button>
-                  </TableHead>
+                  <TableHead className="w-28">{t('siteShortcuts')}</TableHead>
                   <TableHead className="w-72">
-                    <span className="block">{t('targetSpeed')}</span>
+                    <span className="block">{t('preferredSpeedsTitle')}</span>
                     <span className="block text-[11px] font-normal text-muted-foreground">
-                      {t('siteTargetSpeedHint')}
+                      {t('generalSpeed')} → {t('siteSpeed')}
                     </span>
                   </TableHead>
                   <TableHead className="w-48">{t('indicator')}</TableHead>
@@ -526,13 +451,13 @@ export const SiteRulesTable = ({
               <TableBody>
                 {entries.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={isEditing ? 5 : 4} className="h-24 text-center text-muted-foreground">
+                    <TableCell colSpan={isEditing ? 6 : 5} className="h-24 text-center text-muted-foreground">
                       {t('siteRulesEmpty')}
                     </TableCell>
                   </TableRow>
                 ) : filteredEntries.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={isEditing ? 5 : 4} className="h-24 text-center text-muted-foreground">
+                    <TableCell colSpan={isEditing ? 6 : 5} className="h-24 text-center text-muted-foreground">
                       <div className="space-y-1">
                         <p>{t('siteRulesNoResults')}</p>
                         <Button
@@ -553,6 +478,18 @@ export const SiteRulesTable = ({
                     const selected = selectedHosts.has(entry.host)
                     return (
                       <TableRow key={entry.host} data-state={selected ? 'selected' : undefined}>
+                        <TableCell className="h-14 pl-4">
+                          <div className="flex items-center gap-2">
+                            <Switch
+                              checked={!entry.paused}
+                              onCheckedChange={active => onPatch(entry.host, { paused: !active })}
+                              aria-label={t('applySiteRule', { host: entry.host })}
+                            />
+                            <span className="text-xs text-muted-foreground max-sm:hidden">
+                              {t(entry.paused ? 'rulePaused' : 'ruleActive')}
+                            </span>
+                          </div>
+                        </TableCell>
                         {isEditing ? (
                           <TableCell
                             className="h-11 w-12 cursor-pointer p-0"
@@ -568,32 +505,32 @@ export const SiteRulesTable = ({
                             </div>
                           </TableCell>
                         ) : null}
-                        <TableCell className="h-14 overflow-hidden pl-4 font-medium">
+                        <TableCell className="h-14 overflow-hidden font-medium">
                           <span className="block truncate" title={entry.host}>{entry.host}</span>
                           <span className="block truncate text-[11px] font-normal text-muted-foreground">
                             {t('includesSubdomains')}
                           </span>
                         </TableCell>
                         <TableCell className="h-14">
-                          <div className="flex items-center gap-2">
-                            <Switch
-                              checked={!entry.enabled}
-                              onCheckedChange={enabled => onToggle(entry.host, !enabled)}
-                              aria-label={t(entry.enabled ? 'disableBlockedSite' : 'enableBlockedSite', { host: entry.host })}
-                            />
-                            <span className="text-xs text-muted-foreground max-sm:hidden">
-                              {t(entry.enabled ? 'blockedSiteEnabled' : 'blockedSiteDisabled')}
-                            </span>
-                          </div>
+                          <Switch
+                            className="flex"
+                            checked={!entry.enabled}
+                            onCheckedChange={shortcutsEnabled => onPatch(entry.host, { enabled: !shortcutsEnabled })}
+                            aria-label={`${t('siteShortcuts')} · ${entry.host}`}
+                          />
                         </TableCell>
                         <TableCell className="h-14">
-                          <RuleSpeedControl
-                            entry={entry}
-                            minimumSpeed={minimumSpeed}
-                            globalTargetSpeed={globalTargetSpeed}
-                            t={t}
-                            onPatch={changes => onPatch(entry.host, changes)}
-                          />
+                          {entry.enabled ? (
+                            <span className="text-xs text-muted-foreground">{t('blockSiteShortcuts')}</span>
+                          ) : (
+                            <RuleSpeedControl
+                              entry={entry}
+                              minimumSpeed={minimumSpeed}
+                              shortcuts={shortcuts}
+                              t={t}
+                              onPatch={changes => onPatch(entry.host, changes)}
+                            />
+                          )}
                         </TableCell>
                         <TableCell className="h-14">
                           <div className={entry.enabled ? 'opacity-45' : ''}>
@@ -625,85 +562,15 @@ export const SiteRulesTable = ({
         </CardContent>
       </Card>
 
-      <Dialog
-        open={isAddOpen}
-        onOpenChange={open => {
-          if (open) setIsAddOpen(true)
-          else closeAddDialog()
-        }}
-      >
-        <DialogContent
-          showCloseButton={false}
-          className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-xl"
-        >
-          <form
-            className="grid gap-4"
-            onSubmit={event => {
-              event.preventDefault()
-              if (!newRuleSettingsAreValid) return
-              onAdd(createNewSiteRule(newRuleSettings))
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>{t('addSiteRules')}</DialogTitle>
-              <DialogDescription>{t('addSiteRulesDescription')}</DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-2">
-              <Label htmlFor="site-rule-hosts">{t('siteDomains')}</Label>
-              <Textarea
-                autoFocus
-                id="site-rule-hosts"
-                value={draft}
-                onChange={event => onDraftChange(event.target.value)}
-                placeholder={t('blockedSitePlaceholder')}
-                aria-invalid={Boolean(error)}
-                className="min-h-24 resize-y"
-              />
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t('siteRuleScopeDescription')}
-              </p>
-              {error ? (
-                <p className="text-xs text-destructive" role="alert">
-                  {t(
-                    error.key === 'invalid' ? 'blockedSiteInvalid' : 'blockedSiteDuplicate',
-                    { line: error.line }
-                  )}
-                </p>
-              ) : null}
-            </div>
-            <SiteRuleSettingsEditor
-              idPrefix="new-site"
-              draft={newRuleSettings}
-              minimumSpeed={minimumSpeed}
-              t={t}
-              onChange={setNewRuleSettings}
-            />
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={closeAddDialog}>{t('cancel')}</Button>
-              <Button
-                type="submit"
-                disabled={!newRuleSettingsAreValid}
-              >
-                {t('addSiteRules')}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {isBatchEditOpen && selectedEntries.length > 0 ? (
-        <BatchEditSiteRulesDialog
-          entries={selectedEntries}
-          minimumSpeed={minimumSpeed}
-          globalTargetSpeed={globalTargetSpeed}
-          t={t}
-          onClose={() => setIsBatchEditOpen(false)}
-          onApply={changes => {
-            onPatchMany(selectedEntries.map(entry => entry.host), changes)
-            exitEditing()
-          }}
-        />
-      ) : null}
+      {isAddOpen && (
+        <SiteRuleDialog mode="add" minimumSpeed={minimumSpeed} shortcuts={shortcuts} t={t}
+          onClose={() => setIsAddOpen(false)} onSaved={() => setIsAddOpen(false)} onAdd={onAdd} />
+      )}
+      {isBatchEditOpen && selectedEntries.length > 0 && (
+        <SiteRuleDialog mode="batch" entries={selectedEntries} minimumSpeed={minimumSpeed} shortcuts={shortcuts} t={t}
+          onClose={() => setIsBatchEditOpen(false)} onSaved={exitEditing}
+          onApply={changes => onPatchMany(selectedEntries.map(entry => entry.host), changes)} />
+      )}
     </>
   )
 }

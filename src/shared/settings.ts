@@ -1,7 +1,7 @@
 import { bindingsEqual, DEFAULT_BINDINGS, MAX_SHORTCUT_KEYS } from './keys'
 import { isPreferredSpeedId } from './shortcuts'
 import { keyCode } from './media-keys'
-import { NUMERIC_SETTING_CONSTRAINTS, type NumericSettingId } from './numeric-settings'
+import { clampNumericSetting, NUMERIC_SETTING_CONSTRAINTS, type NumericSettingId } from './numeric-settings'
 import { chromeSettingsStorage } from './settings-storage'
 import { normalizeHostname } from './site-matching'
 import {
@@ -71,11 +71,7 @@ const normalizeNumericSetting = (
   id: NumericSettingId,
   value: unknown,
   fallback: number
-): number => {
-  const { min, max } = NUMERIC_SETTING_CONSTRAINTS[id]
-  const normalized = clamp(finiteOr(value, fallback), min, max)
-  return id === 'holdDelayMs' ? Math.round(normalized) : roundSpeed(normalized)
-}
+): number => clampNumericSetting(id, finiteOr(value, fallback))
 
 const isKeyBinding = (value: unknown): value is KeyBinding => {
   if (!value || typeof value !== 'object') return false
@@ -151,7 +147,7 @@ const normalizeSiteRules = (
       preferredSpeedOverrides?: unknown
       showIndicator?: unknown
     }
-    const host = normalizeHostname(candidate.host)
+    const host = normalizeHostname(candidate.host, { allowSingleLabel: true })
     if (!host) return []
 
     const targetSpeed = candidate.targetSpeed == null

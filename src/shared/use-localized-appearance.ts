@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react'
-import { translate, type TranslationKey } from './i18n'
+import { resolveLocale, translate, type TranslationKey } from './i18n'
 import { applyTheme } from './theme'
 import type { Locale, Theme } from './types'
 
@@ -9,6 +9,10 @@ export const useLocalizedAppearance = (locale: Locale, theme: Theme) => {
       translate(locale, key, values),
     [locale]
   )
+
+  useEffect(() => {
+    document.documentElement.lang = resolveLocale(locale)
+  }, [locale])
 
   useEffect(() => {
     const update = () => applyTheme(theme)

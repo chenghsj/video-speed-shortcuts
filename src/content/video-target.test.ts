@@ -118,4 +118,64 @@ describe('findActiveVideo', () => {
 
     expect(findActiveVideo(document, false)).toBe(replacementVideo)
   })
+
+  const addVideo = (state: { paused: boolean; muted?: boolean; loop?: boolean; watched?: boolean; size?: number; visible?: boolean },
+    parent: ParentNode = document.body) => {
+    const video = document.createElement('video')
+    const size = state.size ?? 100
+    Object.defineProperties(video, {
+      paused: { value: state.paused },
+      ended: { value: false },
+      muted: { value: state.muted ?? false },
+      loop: { value: state.loop ?? false },
+      played: { value: { length: !state.paused || state.watched ? 1 : 0 } },
+      checkVisibility: { value: () => state.visible ?? true },
+    })
+    video.getBoundingClientRect = () => new DOMRect(0, 0, size, size)
+    parent.append(video)
+    return video
+  }
+
+  it('returns to the paused video instead of a playing background', () => {
+    const main = addVideo({ paused: true, watched: true, size: 100 })
+    const background = addVideo({ paused: false, muted: true, loop: true, size: 500 })
+    expect(findActiveVideo()).toBe(main)
+    main.remove()
+    expect(findActiveVideo()).toBe(background)
+  })
+
+  it('prefers a playing muted video over a preview that never played', () => {
+    addVideo({ paused: true, size: 500 })
+    const playing = addVideo({ paused: false, muted: true })
+    expect(findActiveVideo()).toBe(playing)
+  })
+
+  it('prefers a fullscreen player, including one inside a shadow tree', () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const main = addVideo({ paused: true }, host.attachShadow({ mode: 'open' }))
+    addVideo({ paused: false, size: 500 })
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: host })
+    try {
+      expect(findActiveVideo()).toBe(main)
+    } finally {
+      Reflect.deleteProperty(document, 'fullscreenElement')
+    }
+  })
+
+  it('recognizes picture-in-picture inside a shadow tree', () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = host.attachShadow({ mode: 'open' })
+    const floating = addVideo({ paused: true }, root)
+    addVideo({ paused: false, size: 500 })
+    Object.defineProperty(root, 'pictureInPictureElement', { value: floating })
+    expect(findActiveVideo()).toBe(floating)
+  })
+
+  it('ignores a hidden video until it has played', () => {
+    const hidden = addVideo({ paused: true, visible: false })
+    expect(findActiveVideo()).toBeNull()
+    hidden.remove()
+    const watched = addVideo({ paused: true, visible: false, watched: true })
+    expect(findActiveVideo()).toBe(watched)
+  })
 })

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
-import { describe, expect, it } from 'vitest'
-import { isTypingTarget } from './typing-target'
+import { describe, expect, it, vi } from 'vitest'
+import { isActivationTarget, isTypingTarget } from './typing-target'
 
 const keyboardEventFrom = (target: EventTarget, code = ''): KeyboardEvent =>
   ({ code, composedPath: () => [target] }) as KeyboardEvent
@@ -48,5 +48,36 @@ describe('isTypingTarget', () => {
     expect(isTypingTarget(keyboardEventFrom(textarea))).toBe(true)
     expect(isTypingTarget(keyboardEventFrom(select))).toBe(true)
     expect(isTypingTarget(keyboardEventFrom(editor))).toBe(true)
+  })
+
+  it('recognizes a text field inside a closed shadow root', () => {
+    const host = document.createElement('div')
+    const root = host.attachShadow({ mode: 'closed' })
+    const input = document.createElement('input')
+    root.append(input)
+    document.body.append(host)
+    input.focus()
+
+    expect(isTypingTarget(keyboardEventFrom(host, 'Space'))).toBe(false)
+    vi.stubGlobal('chrome', { dom: { openOrClosedShadowRoot: (element: Element) => element === host ? root : null } })
+    expect(isTypingTarget(keyboardEventFrom(host, 'Space'))).toBe(true)
+    vi.unstubAllGlobals()
+
+    // Firefox exposes the root on the element instead.
+    Object.defineProperty(host, 'openOrClosedShadowRoot', { value: root })
+    expect(isTypingTarget(keyboardEventFrom(host, 'Space'))).toBe(true)
+  })
+
+  it('identifies controls that Space or Enter would operate', () => {
+    const checkbox = document.createElement('div')
+    checkbox.setAttribute('role', 'checkbox')
+    const link = document.createElement('a')
+    link.href = '#next'
+
+    expect(isActivationTarget(keyboardEventFrom(checkbox, 'Space'))).toBe(true)
+    expect(isActivationTarget(keyboardEventFrom(checkbox, 'Period'))).toBe(false)
+    expect(isActivationTarget(keyboardEventFrom(link, 'Space'))).toBe(false)
+    expect(isActivationTarget(keyboardEventFrom(link, 'Enter'))).toBe(true)
+    expect(isActivationTarget(keyboardEventFrom(document.createElement('div'), 'Space'))).toBe(false)
   })
 })

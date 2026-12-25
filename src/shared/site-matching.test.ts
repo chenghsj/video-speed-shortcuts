@@ -15,6 +15,15 @@ describe('site matching', () => {
     expect(normalizeHostname('chrome://settings')).toBeNull()
   })
 
+  it('supports intranet names and underscores without matching a whole top-level domain', () => {
+    expect(normalizeHostname('http://my_site.example.com/')).toBe('my_site.example.com')
+    expect(normalizeHostname('http://nas/', { allowSingleLabel: true })).toBe('nas')
+
+    const { siteRules } = normalizeSettings({ siteRules: ['nas', 'com'] })
+    expect(isSiteBlocked('nas', siteRules)).toBe(true)
+    expect(isSiteBlocked('youtube.com', siteRules)).toBe(false)
+  })
+
   it('matches the host and its subdomains without matching similar names', () => {
     const siteRules = [{ host: 'youtube.com', enabled: true, targetSpeed: null, showIndicator: null }]
 

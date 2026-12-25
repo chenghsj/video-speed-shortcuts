@@ -6,6 +6,9 @@ export const resolveNextSpeed = (
   settings: Pick<VideoSpeedSettings, 'minimumSpeed' | 'maximumSpeed' | 'speedStep'>
 ): number => {
   const safeCurrent = Number.isFinite(currentSpeed) && currentSpeed > 0 ? currentSpeed : 1
+  // Preferred speeds and page controls can go past the range. Never step the opposite way.
+  if (direction === 1 && safeCurrent >= settings.maximumSpeed) return safeCurrent
+  if (direction === -1 && safeCurrent <= settings.minimumSpeed) return safeCurrent
   const stepped = safeCurrent + direction * settings.speedStep
   const next =
     direction === -1 && safeCurrent > 1 && stepped < 1
@@ -14,7 +17,8 @@ export const resolveNextSpeed = (
         ? 1
         : stepped
 
-  return Number(
-    Math.min(settings.maximumSpeed, Math.max(settings.minimumSpeed, next)).toFixed(2)
-  )
+  const limited = direction === 1
+    ? Math.min(settings.maximumSpeed, next)
+    : Math.max(settings.minimumSpeed, next)
+  return Number(limited.toFixed(2))
 }

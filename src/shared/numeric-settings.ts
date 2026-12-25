@@ -20,6 +20,11 @@ export const NUMERIC_SETTING_CONSTRAINTS = {
   holdDelayMs: { min: 100, max: 1000, step: 10 },
 } as const satisfies Record<NumericSettingId, NumericSettingConstraint>
 
+export const clampNumericSetting = (id: NumericSettingId, value: number): number => {
+  const { min, max } = NUMERIC_SETTING_CONSTRAINTS[id]
+  return Number(Math.min(max, Math.max(min, value)).toFixed(id === 'holdDelayMs' ? 0 : 2))
+}
+
 export const resolveNumericDraft = (draft: string, currentValue: number): number => {
   if (!draft.trim()) return currentValue
   const value = Number(draft)

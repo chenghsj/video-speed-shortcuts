@@ -1,7 +1,7 @@
 import { DEFAULT_BINDINGS } from '../shared/keys'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../shared/settings'
-import { appendSiteRules, createEditorState, recordingErrors, reduceEditor } from './editor'
+import { appendSiteRules, applyEditorEdit, createEditorState, recordingErrors, reduceEditor } from './editor'
 
 describe('settings editor workflow', () => {
   it('adds preferred speeds only on save and checks conflicts in both directions', () => {
@@ -64,6 +64,22 @@ describe('settings editor workflow', () => {
     expect(cleared.effect).toBeUndefined()
     expect(cleared.state.settings.maximumSpeed).toBe(DEFAULT_SETTINGS.maximumSpeed)
     expect(cleared.state.draftNumbers.maximumSpeed).toBe(String(DEFAULT_SETTINGS.maximumSpeed))
+  })
+
+  it('does not save an unchanged number', () => {
+    const state = createEditorState({ ...DEFAULT_SETTINGS, maximumSpeed: 4 })
+    const event = { type: 'commit-number', id: 'maximumSpeed' } as const
+    expect(reduceEditor(state, event).effect).toBeUndefined()
+
+    const outOfRange = reduceEditor(state, { type: 'set-number-draft', id: 'maximumSpeed', value: '10' }).state
+    const committed = reduceEditor(outOfRange, event)
+    expect(committed.effect).toBeUndefined()
+    expect(committed.state.draftNumbers.maximumSpeed).toBe('4')
+
+    // Another device may have saved the submitted number first.
+    const draft = reduceEditor(state, { type: 'set-number-draft', id: 'maximumSpeed', value: '3' }).state
+    const latest = { ...DEFAULT_SETTINGS, maximumSpeed: 3 }
+    expect(applyEditorEdit(draft, event, latest)).toBe(latest)
   })
 
   it('commits target speed above the step-adjustment maximum', () => {
@@ -299,6 +315,7 @@ describe('settings editor workflow', () => {
     ] as const) {
       expect(() => appendSiteRules([...rules], text, rule)).toThrow(expect.objectContaining({ key, line }))
     }
+    expect(appendSiteRules([], 'http://nas/', rule)).toEqual([{ ...rule, host: 'nas' }])
     const siteRules = appendSiteRules([], 'youtube.com\nhttps://Example.com/watch\n', rule)
     expect(siteRules).toEqual([{ ...rule, host: 'youtube.com' }, { ...rule, host: 'example.com' }])
     const multiple = createEditorState({ ...DEFAULT_SETTINGS, siteRules })

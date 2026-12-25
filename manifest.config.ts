@@ -62,7 +62,7 @@ export default defineManifest(({ mode }) => {
       },
       {
         matches: ['<all_urls>'],
-        js: ['src/content/index.ts'],
+        js: ['src/content/index.iife.ts'],
         run_at: 'document_start',
         all_frames: true,
         match_about_blank: true,

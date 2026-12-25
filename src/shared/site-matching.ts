@@ -1,6 +1,6 @@
 import type { SiteRule, VideoSpeedSettings } from './types'
 
-const HOSTNAME_PATTERN = /^[a-z0-9.-]+$/i
+const HOSTNAME_PATTERN = /^[a-z0-9._-]+$/i
 const IPV4_PATTERN = /^(?:\d{1,3}\.){3}\d{1,3}$/
 
 const isIpv4 = (host: string): boolean => {
@@ -10,9 +10,9 @@ const isIpv4 = (host: string): boolean => {
 
 const isIpv6 = (host: string): boolean => host.startsWith('[') && host.endsWith(']')
 
-const isValidHostname = (host: string): boolean => {
+const isValidHostname = (host: string, allowSingleLabel: boolean): boolean => {
   if (host === 'localhost' || isIpv4(host) || isIpv6(host)) return true
-  if (!host.includes('.') || !HOSTNAME_PATTERN.test(host)) return false
+  if ((!allowSingleLabel && !host.includes('.')) || !HOSTNAME_PATTERN.test(host)) return false
 
   return host.split('.').every(label => {
     if (!label || label.length > 63 || label.startsWith('-') || label.endsWith('-')) return false
@@ -20,7 +20,7 @@ const isValidHostname = (host: string): boolean => {
   })
 }
 
-export const normalizeHostname = (value: unknown): string | null => {
+export const normalizeHostname = (value: unknown, { allowSingleLabel = false } = {}): string | null => {
   if (typeof value !== 'string') return null
   const input = value.trim()
   if (!input || input.includes('*')) return null
@@ -36,12 +36,15 @@ export const normalizeHostname = (value: unknown): string | null => {
   if (parsed.username || parsed.password) return null
 
   const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
-  return isValidHostname(host) ? host : null
+  return isValidHostname(host, allowSingleLabel) ? host : null
 }
 
 export const isSiteBlocked = (hostname: string, siteRules: SiteRule[]): boolean => {
   return getSiteRule(hostname, siteRules)?.enabled ?? false
 }
+
+// An intranet name such as "nas" must not match like a top-level domain.
+const coversSubdomains = (host: string): boolean => host.includes('.') || host === 'localhost'
 
 export const getSiteRule = (
   hostname: string,
@@ -50,7 +53,7 @@ export const getSiteRule = (
 ): SiteRule | null => {
   const host = hostname.toLowerCase().replace(/\.$/, '')
   return rules
-    .filter(entry => (includePaused || !entry.paused) && (host === entry.host || host.endsWith(`.${entry.host}`)))
+    .filter(entry => (includePaused || !entry.paused) && (host === entry.host || (coversSubdomains(entry.host) && host.endsWith(`.${entry.host}`))))
     .sort((left, right) => right.host.length - left.host.length)[0] ?? null
 }
 

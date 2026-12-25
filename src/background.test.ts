@@ -17,7 +17,6 @@ describe('background content-script bootstrap', () => {
     vi.stubGlobal('chrome', {
       action: {
         setIcon: vi.fn(async () => undefined),
-        onClicked: { addListener: vi.fn() },
       },
       runtime: {
         getURL: (path: string) => 'chrome-extension://test/' + path,
@@ -28,7 +27,9 @@ describe('background content-script bootstrap', () => {
           }),
         },
         onStartup: { addListener: vi.fn() },
-        openOptionsPage: vi.fn(async () => undefined),
+        getManifest: () => ({
+          content_scripts: [{ js: ['bridge.js'], world: 'MAIN' }, { js: ['content.js'] }],
+        }),
       },
       scripting: { executeScript },
       storage: {
@@ -78,7 +79,7 @@ describe('background content-script bootstrap', () => {
 
     expect(executeScript).toHaveBeenCalledWith({
       target: { tabId: 11, allFrames: true },
-      files: [expect.any(String)],
+      files: ['content.js'],
     })
     expect(items.vssUpgrade).toEqual(legacy)
   })

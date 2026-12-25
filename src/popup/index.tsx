@@ -3,15 +3,11 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ExtensionLinks } from '../components/extension-links'
 import { SettingsLoading } from '../components/settings-loading'
-import { ScrubbableLabel } from '../components/scrubbable-label'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
-import { Input } from '../components/ui/input'
-import { Label } from '../components/ui/label'
 import { Separator } from '../components/ui/separator'
 import { Switch } from '../components/ui/switch'
-import { NUMERIC_SETTING_CONSTRAINTS, resolveNumericDraft } from '../shared/numeric-settings'
 import { listShortcuts } from '../shared/shortcuts'
 import { setShortcutsEnabled } from '../shared/settings-storage'
 import { getSettings } from '../shared/settings'
@@ -27,70 +23,13 @@ import {
   type BlockSiteUndo,
 } from './current-site'
 import { sendPopupEdit, type PopupChanges } from './settings-message'
+import { NumericSetting } from './numeric-setting'
 import { PopupShortcutList } from './shortcut-list'
 import { PopupSelect } from './popup-select'
 import '../styles.css'
 
 document.body.className = 'popup-page'
 document.documentElement.classList.add('popup-page-root')
-
-const NumericSetting = ({
-  id,
-  label,
-  value,
-  min,
-  max,
-  step,
-  onCommit,
-}: {
-  id: string
-  label: string
-  value: number
-  min: number
-  max: number
-  step: number
-  onCommit: (value: number) => void
-}) => {
-  const [draft, setDraft] = useState(String(value))
-
-  useEffect(() => setDraft(String(value)), [value])
-
-  return (
-    <div className="space-y-1">
-      <Label htmlFor={id} className="text-[11px] text-muted-foreground">
-        <ScrubbableLabel
-          value={resolveNumericDraft(draft, value)}
-          min={min}
-          max={max}
-          step={step}
-          onChange={nextValue => setDraft(String(nextValue))}
-          onCommit={nextValue => {
-            setDraft(String(nextValue))
-            onCommit(nextValue)
-          }}
-        >
-          {label}
-        </ScrubbableLabel>
-      </Label>
-      <Input
-        id={id}
-        type="number"
-        min={min}
-        max={max}
-        step={step}
-        value={draft}
-        onChange={event => setDraft(event.target.value)}
-        onWheel={event => event.currentTarget.blur()}
-        onBlur={() => {
-          const nextValue = resolveNumericDraft(draft, value)
-          if (!draft.trim() || !Number.isFinite(Number(draft))) setDraft(String(value))
-          else onCommit(nextValue)
-        }}
-        className="h-8 text-xs"
-      />
-    </div>
-  )
-}
 
 const App = () => {
   const { settings, isLoading, syncPending } = useSettings()
@@ -310,21 +249,21 @@ const App = () => {
                 id="popup-minimum-speed"
                 label={t('minimumSpeed')}
                 value={settings.minimumSpeed}
-                {...NUMERIC_SETTING_CONSTRAINTS.minimumSpeed}
+                setting="minimumSpeed"
                 onCommit={value => void updateSettings({ minimumSpeed: value })}
               />
               <NumericSetting
                 id="popup-maximum-speed"
                 label={t('maximumSpeed')}
                 value={settings.maximumSpeed}
-                {...NUMERIC_SETTING_CONSTRAINTS.maximumSpeed}
+                setting="maximumSpeed"
                 onCommit={value => void updateSettings({ maximumSpeed: value })}
               />
               <NumericSetting
                 id="popup-speed-step"
                 label={t('speedStep')}
                 value={settings.speedStep}
-                {...NUMERIC_SETTING_CONSTRAINTS.speedStep}
+                setting="speedStep"
                 onCommit={value => void updateSettings({ speedStep: value })}
               />
             </div>
@@ -337,14 +276,14 @@ const App = () => {
                 id="popup-hold-speed"
                 label={t('holdSpeed')}
                 value={settings.holdSpeed}
-                {...NUMERIC_SETTING_CONSTRAINTS.holdSpeed}
+                setting="holdSpeed"
                 onCommit={value => void updateSettings({ holdSpeed: value })}
               />
               <NumericSetting
                 id="popup-hold-delay"
                 label={t('holdDelay')}
                 value={settings.holdDelayMs}
-                {...NUMERIC_SETTING_CONSTRAINTS.holdDelayMs}
+                setting="holdDelayMs"
                 onCommit={value => void updateSettings({ holdDelayMs: value })}
               />
             </div>

@@ -13,11 +13,13 @@ import {
   type RuntimeVideo,
 } from './runtime'
 import { findActiveVideo } from './video-target'
-import { isTypingTarget } from './typing-target'
+import { isActivationTarget, isTypingTarget } from './typing-target'
 
 const runtime = createContentShortcutRuntime()
 const holdTimers = new Map<number, number>()
 const inputListeners = new AbortController()
+// After a click, Space still controls the player. After Tab, it operates the focused control.
+let navigatingByKeyboard = false
 
 const toRuntimeVideo = (video: HTMLVideoElement | null): RuntimeVideo | null =>
   video
@@ -116,12 +118,13 @@ function extensionIsActive(): boolean {
 
 const handleKeydown = (event: KeyboardEvent): void => {
   if (!extensionIsActive()) return
+  if (event.code === 'Tab') navigatingByKeyboard = true
   const binding = bindingFromEvent(event)
   const input: RuntimeInput = {
     type: 'keydown',
     binding,
     repeat: event.repeat,
-    isTypingTarget: isTypingTarget(event),
+    isTypingTarget: isTypingTarget(event) || (navigatingByKeyboard && isActivationTarget(event)),
     isSiteBlocked: currentSiteBlocked,
     resolveVideo: () => toRuntimeVideo(findActiveVideo(document, !event.repeat)),
   }
@@ -169,6 +172,7 @@ if (claimContentScriptInitialization(globalThis, chrome.runtime.getManifest().ve
   const { signal } = inputListeners
   window.addEventListener('keydown', handleKeydown, { capture: true, signal })
   window.addEventListener('keyup', handleKeyup, { capture: true, signal })
+  window.addEventListener('pointerdown', () => { navigatingByKeyboard = false }, { capture: true, signal })
   window.addEventListener('blur', () => applyEffects(runtime.dispatch({ type: 'focus-lost' })), { signal })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) applyEffects(runtime.dispatch({ type: 'focus-lost' }))

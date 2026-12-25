@@ -6,6 +6,7 @@ import {
   createSiteSpeedDraft, isSiteSpeedDraftValid, siteSpeedChanges, SiteSpeedFields,
   type SiteSpeedDraft,
 } from './site-speed-fields'
+import { IndicatorOptions } from './indicator-options'
 import type { SpeedShortcut } from '../shared/shortcuts'
 import type { SiteRule } from '../shared/types'
 
@@ -41,11 +42,54 @@ export const createNewSiteRule = (draft: SiteRuleSettingsDraft): Omit<SiteRule, 
     : { targetSpeed: null, showIndicator: null }),
 })
 
-export const createBatchSiteRuleChanges = (
-  draft: SiteRuleSettingsDraft
-): Partial<Omit<SiteRule, 'host'>> => ({
-  enabled: !draft.shortcutsEnabled,
-  ...(draft.shortcutsEnabled ? enabledRuleSettings(draft) : {}),
+export type BatchSiteRuleDraft = {
+  shortcuts: 'keep' | 'on' | 'off'
+  speeds: SiteSpeedDraft
+  indicator: 'keep' | SiteRuleSettingsDraft['indicator']
+}
+
+export const EMPTY_BATCH_DRAFT: BatchSiteRuleDraft = { shortcuts: 'keep', speeds: {}, indicator: 'keep' }
+
+const batchSpeedsChanged = (draft: BatchSiteRuleDraft) => Object.keys(draft.speeds).length > 0
+
+export const isBatchSiteRuleDraftValid = (
+  draft: BatchSiteRuleDraft, minimumSpeed: number, shortcuts: SpeedShortcut[]
+): boolean => draft.shortcuts === 'off' || (
+  (draft.shortcuts === 'on' || draft.indicator !== 'keep' || batchSpeedsChanged(draft)) &&
+  isSiteSpeedDraftValid(draft.speeds, minimumSpeed, shortcuts)
+)
+
+// Each site keeps its own value for every option left unchanged.
+export const createBatchSiteRuleEdit = (draft: BatchSiteRuleDraft) =>
+  (latest: SiteRule): Partial<Omit<SiteRule, 'host'>> => ({
+    ...(draft.shortcuts !== 'keep' && { enabled: draft.shortcuts === 'off' }),
+    ...(draft.shortcuts !== 'off' && {
+      ...(batchSpeedsChanged(draft) && siteSpeedChanges({ ...createSiteSpeedDraft(latest), ...draft.speeds })),
+      ...(draft.indicator !== 'keep' && {
+        showIndicator: draft.indicator === 'inherit' ? null : draft.indicator === 'show',
+      }),
+    }),
+  })
+
+// The draft of one rule: its saved settings with only the user's edits on top.
+export const applySiteRuleDraftEdits = (rule: SiteRule, edits: BatchSiteRuleDraft): SiteRuleSettingsDraft => {
+  const saved = createSiteRuleSettingsDraft(rule)
+  return {
+    shortcutsEnabled: edits.shortcuts === 'keep' ? saved.shortcutsEnabled : edits.shortcuts === 'on',
+    speeds: { ...saved.speeds, ...edits.speeds },
+    indicator: edits.indicator === 'keep' ? saved.indicator : edits.indicator,
+  }
+}
+
+export const siteRuleDraftEdits = (
+  shown: SiteRuleSettingsDraft, next: SiteRuleSettingsDraft, edits: BatchSiteRuleDraft
+): BatchSiteRuleDraft => ({
+  shortcuts: next.shortcutsEnabled === shown.shortcutsEnabled ? edits.shortcuts : next.shortcutsEnabled ? 'on' : 'off',
+  speeds: {
+    ...edits.speeds,
+    ...Object.fromEntries(Object.entries(next.speeds).filter(([id, value]) => value !== shown.speeds[id as SpeedShortcut['id']])),
+  },
+  indicator: next.indicator === shown.indicator ? edits.indicator : next.indicator,
 })
 
 type SiteRuleSettingsEditorProps = {
@@ -53,6 +97,7 @@ type SiteRuleSettingsEditorProps = {
   shortcuts: SpeedShortcut[]
   draft: SiteRuleSettingsDraft
   minimumSpeed: number
+  generalIndicator: boolean
   t: Translate
   onChange: (draft: SiteRuleSettingsDraft) => void
 }
@@ -62,6 +107,7 @@ export const SiteRuleSettingsEditor = ({
   shortcuts,
   draft,
   minimumSpeed,
+  generalIndicator,
   t,
   onChange,
 }: SiteRuleSettingsEditorProps) => {
@@ -89,11 +135,12 @@ export const SiteRuleSettingsEditor = ({
         minimumSpeed={minimumSpeed}
         disabled={!draft.shortcutsEnabled}
         t={t}
-        onChange={(id, value) => patchDraft({ speeds: { ...draft.speeds, [id]: value } })}
+        onChange={(id, value) => patchDraft({ speeds: { ...draft.speeds, [id]: value ?? '' } })}
       />
 
       <div className={!draft.shortcutsEnabled ? 'opacity-45' : ''}>
         <Label htmlFor={`${idPrefix}-indicator`}>{t('indicator')}</Label>
+        <p className="mt-0.5 text-xs text-muted-foreground">{t('indicatorDescription')}</p>
         <Select
           disabled={!draft.shortcutsEnabled}
           value={draft.indicator}
@@ -105,9 +152,54 @@ export const SiteRuleSettingsEditor = ({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="inherit">{t('followGeneralSettings')}</SelectItem>
-            <SelectItem value="show">{t('show')}</SelectItem>
-            <SelectItem value="hide">{t('hide')}</SelectItem>
+            <IndicatorOptions generalIndicator={generalIndicator} t={t} />
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  )
+}
+
+export const BatchSiteRuleEditor = ({ shortcuts, draft, minimumSpeed, generalIndicator, t, onChange }: {
+  shortcuts: SpeedShortcut[]
+  draft: BatchSiteRuleDraft
+  minimumSpeed: number
+  generalIndicator: boolean
+  t: Translate
+  onChange: (draft: BatchSiteRuleDraft) => void
+}) => {
+  const disabled = draft.shortcuts === 'off'
+  return (
+    <div className="grid gap-3 rounded-lg border p-3">
+      <div>
+        <Label htmlFor="batch-site-shortcuts">{t('siteShortcuts')}</Label>
+        <Select value={draft.shortcuts}
+          onValueChange={value => onChange({ ...draft, shortcuts: value as BatchSiteRuleDraft['shortcuts'] })}>
+          <SelectTrigger id="batch-site-shortcuts" className="mt-1.5 h-9"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="keep">{t('keepUnchanged')}</SelectItem>
+            <SelectItem value="on">{t('shortcutEnabled')}</SelectItem>
+            <SelectItem value="off">{t('blockedSiteEnabled')}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <SiteSpeedFields batch shortcuts={shortcuts} draft={draft.speeds} minimumSpeed={minimumSpeed}
+        disabled={disabled} t={t}
+        onChange={(id, value) => {
+          const { [id]: _previous, ...speeds } = draft.speeds
+          onChange({ ...draft, speeds: value == null ? speeds : { ...speeds, [id]: value } })
+        }} />
+
+      <div className={disabled ? 'opacity-45' : ''}>
+        <Label htmlFor="batch-site-indicator">{t('indicator')}</Label>
+        <p className="mt-0.5 text-xs text-muted-foreground">{t('indicatorDescription')}</p>
+        <Select disabled={disabled} value={draft.indicator}
+          onValueChange={value => onChange({ ...draft, indicator: value as BatchSiteRuleDraft['indicator'] })}>
+          <SelectTrigger id="batch-site-indicator" className="mt-1.5 h-9"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="keep">{t('keepUnchanged')}</SelectItem>
+            <IndicatorOptions generalIndicator={generalIndicator} t={t} />
           </SelectContent>
         </Select>
       </div>

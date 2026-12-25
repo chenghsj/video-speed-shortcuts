@@ -415,6 +415,7 @@ const App = () => {
           active={activeTab === 'sites'}
           entries={settings.siteRules}
           minimumSpeed={settings.minimumSpeed}
+          generalIndicator={settings.showIndicator}
           shortcuts={shortcuts.filter(isSpeedShortcut)}
           t={t}
           onAdd={addSiteRules}

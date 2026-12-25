@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSettings } from '../shared/use-settings'
 import { saveSettings } from '../shared/settings'
 import { getShortcut } from '../shared/shortcuts'
-import type { KeyBinding, PreferredSpeedId, SiteRule, ShortcutAction, ShortcutId, VideoSpeedSettings } from '../shared/types'
+import type { KeyBinding, PreferredSpeedId, ShortcutAction, ShortcutId, VideoSpeedSettings } from '../shared/types'
 import {
   appendSiteRules,
   applyEditorEdit,
@@ -99,13 +99,19 @@ export const useSettingsEditor = () => {
     setNumberDraft: (id: NumberFieldId, value: string) =>
       dispatch({ type: 'set-number-draft', id, value }),
     commitNumber: (id: NumberFieldId) => dispatch({ type: 'commit-number', id }),
-    addSiteRules: async (hosts: string, rule: NewSiteRule) => {
-      await updateSettings(latest => ({ ...latest, siteRules: appendSiteRules(latest.siteRules, hosts, rule) }))
+    addSiteRules: async (hosts: string, rule: NewSiteRule): Promise<string[]> => {
+      let added: string[] = []
+      await updateSettings(latest => {
+        const siteRules = appendSiteRules(latest.siteRules, hosts, rule)
+        added = siteRules.slice(latest.siteRules.length).map(entry => entry.host)
+        return { ...latest, siteRules }
+      })
       await dispatch({ type: 'save-succeeded' })
+      return added
     },
     patchSiteRule: (host: string, changes: SiteRuleEdit) =>
       dispatch({ type: 'patch-site-rule', host, changes }),
-    patchSiteRules: (hosts: string[], changes: Partial<Omit<SiteRule, 'host'>>) =>
+    patchSiteRules: (hosts: string[], changes: SiteRuleEdit) =>
       dispatch({ type: 'patch-site-rules', hosts, changes }),
     removeSiteRules: (hosts: string[]) => dispatch({ type: 'remove-site-rules', hosts }),
     resetSection: (section: EditorSection) => dispatch({ type: 'reset-section', section }),

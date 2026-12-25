@@ -9,7 +9,7 @@ describe('i18n', () => {
     expect(translate('en', 'system')).toBe('Automatic')
     expect(translate('zh-TW', 'siteRules')).toBe('網站規則')
     expect(translate('zh-TW', 'generalSettings')).toBe('一般')
-    expect(translate('en', 'followGeneralSettings')).toBe('Use general settings')
+    expect(translate('zh-TW', 'inheritedIndicator', { value: translate('zh-TW', 'hide') })).toBe('沿用（隱藏）')
     expect(translate('zh-TW', 'applyRule')).toBe('套用規則')
     expect(translate('en', 'applyRule')).toBe('Apply rule')
     expect(translate('zh-TW', 'applySiteRule', { host: 'youtube.com' })).toBe('套用 youtube.com 的規則')

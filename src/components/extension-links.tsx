@@ -2,11 +2,12 @@ import { Star } from 'lucide-react'
 import { EXTERNAL_LINKS, getRatingUrl } from '../shared/external-links'
 import type { TranslationKey } from '../shared/i18n'
 import { GitHubIcon } from './github-icon'
+import { OtherProductsMenu } from './other-products-menu'
 import { buttonVariants } from './ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 
 type ExtensionLinksProps = {
-  t: (key: TranslationKey) => string
+  t: (key: TranslationKey, values?: Record<string, string | number>) => string
   tooltipSide: 'top' | 'bottom'
 }
 
@@ -29,6 +30,7 @@ export function ExtensionLinks({ t, tooltipSide }: ExtensionLinksProps) {
           <TooltipContent side={tooltipSide} sideOffset={4} collisionPadding={8}>{t(label)}</TooltipContent>
         </Tooltip>
       ))}
+      <OtherProductsMenu t={t} side={tooltipSide} />
     </TooltipProvider>
   )
 }

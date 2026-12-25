@@ -59,6 +59,8 @@ export const appendSiteRules = (rules: SiteRule[], text: string, rule: NewSiteRu
 }
 
 export type SiteRuleEdit = Partial<NewSiteRule> | ((latest: SiteRule) => Partial<NewSiteRule>)
+const applySiteRuleEdit = (rule: SiteRule, edit: SiteRuleEdit): SiteRule =>
+  ({ ...rule, ...(typeof edit === 'function' ? edit(rule) : edit) })
 export type EditorSection = 'quickControls' | 'shortcuts' | 'appearance'
 type RecordingSaveAttempt = { action: ShortcutId; revision: number }
 
@@ -94,7 +96,7 @@ export type EditorEvent =
   | { type: 'toggle-shortcut'; id: ShortcutId; enabled: boolean }
   | { type: 'remove-preferred-speed'; id: PreferredSpeedId }
   | { type: 'patch-site-rule'; host: string; changes: SiteRuleEdit }
-  | { type: 'patch-site-rules'; hosts: string[]; changes: Partial<Omit<SiteRule, 'host'>> }
+  | { type: 'patch-site-rules'; hosts: string[]; changes: SiteRuleEdit }
   | { type: 'remove-site-rules'; hosts: string[] }
   | {
       type: 'save-succeeded'
@@ -381,7 +383,7 @@ export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTran
         ...state.settings,
         siteRules: state.settings.siteRules.map(entry =>
           entry.host === event.host
-            ? { ...entry, ...(typeof event.changes === 'function' ? event.changes(entry) : event.changes) }
+            ? applySiteRuleEdit(entry, event.changes)
             : entry
         ),
       }))
@@ -391,7 +393,7 @@ export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTran
       return save(state, normalizeSettings({
         ...state.settings,
         siteRules: state.settings.siteRules.map(entry =>
-          hosts.has(entry.host) ? { ...entry, ...event.changes } : entry
+          hosts.has(entry.host) ? applySiteRuleEdit(entry, event.changes) : entry
         ),
       }))
     }

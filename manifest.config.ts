@@ -52,6 +52,14 @@ export default defineManifest(({ mode }) => {
       },
     },
     content_scripts: [
+      // WebKit browsers can install the Chromium package.
+      ...(isFirefox ? [] : [{
+        matches: ['*://*.pressplay.cc/*'],
+        js: ['src/content/webkit-hls.iife.ts'],
+        world: 'MAIN' as const,
+        run_at: 'document_start' as const,
+        all_frames: true,
+      }]),
       {
         matches: ['<all_urls>'],
         js: ['src/content/media-session-bridge.iife.ts'],

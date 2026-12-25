@@ -44,7 +44,9 @@ export const isSiteBlocked = (hostname: string, siteRules: SiteRule[]): boolean 
 }
 
 // An intranet name such as "nas" must not match like a top-level domain.
-const coversSubdomains = (host: string): boolean => host.includes('.') || host === 'localhost'
+// IP addresses have no subdomains.
+export const coversSubdomains = (host: string): boolean =>
+  host === 'localhost' || (host.includes('.') && !isIpv4(host) && !isIpv6(host))
 
 export const getSiteRule = (
   hostname: string,

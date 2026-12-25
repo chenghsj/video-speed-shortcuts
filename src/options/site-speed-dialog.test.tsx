@@ -13,6 +13,7 @@ function Sites() {
   const editor = useSettingsEditor()
   return <>
     <SiteRulesTable active entries={editor.settings.siteRules} minimumSpeed={editor.settings.minimumSpeed}
+      generalIndicator={editor.settings.showIndicator}
       shortcuts={listShortcuts(editor.settings).filter(isSpeedShortcut)}
       t={key => key} onAdd={editor.addSiteRules} onPatch={editor.patchSiteRule}
       onPatchMany={editor.patchSiteRules} onRemove={editor.removeSiteRules} />
@@ -110,9 +111,9 @@ it.each(['add', 'batch'] as const)('keeps the %s draft across an unrelated sync 
     if (mode === 'add') {
       await act(async () => button('add').click())
     } else {
-      await act(async () => button('edit').click())
+      await act(async () => button('selectSites').click())
       await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="selectSite"]')!.click())
-      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="editSelectedSites"]')!.click())
+      await act(async () => button('editSelected').click())
     }
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
     const save = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!
@@ -144,6 +145,81 @@ it.each(['add', 'batch'] as const)('keeps the %s draft across an unrelated sync 
     const host = mode === 'add' ? 'draft.example' : 'courses.example'
     expect(committed.siteRules.filter(rule => rule.host === host)).toEqual([expect.objectContaining({ targetSpeed: 1.75 })])
     expect(committed.siteRules).toContainEqual(expect.objectContaining({ host: 'other.example', targetSpeed: null }))
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('edits a whole rule, acts only on visible selections, confirms deletions, and reveals new rules', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  let committed = normalizeSettings({ siteRules: ['alpha.example', 'beta.example', 'gamma.example', 'nas']
+    .map(host => ({ host, enabled: false })) })
+  vi.spyOn(chromeSettingsStorage, 'read').mockImplementation(async () => committed)
+  vi.spyOn(chromeSettingsStorage, 'subscribe').mockImplementation(() => () => {})
+  vi.spyOn(chromeSettingsStorage, 'write')
+    .mockImplementation(async update => { committed = typeof update === 'function' ? update(committed) : update })
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const button = (text: string, scope: ParentNode = container) =>
+    [...scope.querySelectorAll('button')].find(el => el.textContent === text)!
+  const row = (host: string) => container.querySelector(`[title="${host}"]`)?.closest('tr')
+  const hosts = () => committed.siteRules.map(rule => rule.host).sort()
+  const search = () => container.querySelector<HTMLInputElement>('input[type="search"]')!
+  const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
+  try {
+    await act(async () => root.render(<Sites />))
+    expect(row('alpha.example')!.textContent).toContain('includesSubdomains')
+    expect(row('nas')!.textContent).toContain('exactHostOnly')
+
+    await act(async () => button('selectSites').click())
+    for (const host of ['alpha.example', 'beta.example']) {
+      await act(async () => row(host)!.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click())
+    }
+    act(() => enterValue(search(), 'beta'))
+    await act(async () => button('deleteSelected').click())
+    await act(async () => button('delete', dialog()!).click())
+    expect(hosts()).toEqual(['alpha.example', 'gamma.example', 'nas'])
+
+    const edit = async (host: string) => {
+      await act(async () => row(host)!.querySelector<HTMLButtonElement>('button[title="edit"]')!.click())
+      return document.querySelector<HTMLElement>('[role="dialog"]')!
+    }
+    const saved = committed
+    act(() => enterValue(search(), ''))
+    const unchanged = await edit('nas')
+    await act(async () => button('save', unchanged).click())
+    expect(committed).toBe(saved)
+    const editor = await edit('nas')
+    act(() => enterValue(editor.querySelector<HTMLInputElement>('input[type="number"]')!, '1.5'))
+    await act(async () => button('save', editor).click())
+    const blocker = await edit('nas')
+    await act(async () => blocker.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
+    await act(async () => button('save', blocker).click())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(committed.siteRules.find(rule => rule.host === 'nas')).toMatchObject({ enabled: true, targetSpeed: 1.5 })
+    expect(row('nas')!.textContent).toContain('blockedSiteEnabled')
+
+    act(() => enterValue(search(), 'gamma'))
+    const remove = () => row('gamma.example')!.querySelector<HTMLButtonElement>('button[title="delete"]')!
+    await act(async () => remove().click())
+    await act(async () => button('cancel', dialog()!).click())
+    expect(dialog()).toBeNull()
+    expect(hosts()).toContain('gamma.example')
+    await act(async () => remove().click())
+    await act(async () => button('delete', dialog()!).click())
+    expect(hosts()).toEqual(['alpha.example', 'nas'])
+
+    await act(async () => button('add').click())
+    const form = document.querySelector<HTMLElement>('[role="dialog"]')!
+    act(() => enterValue(form.querySelector('textarea')!, 'new.example'))
+    await act(async () => form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    expect(search().value).toBe('')
+    expect(row('new.example')!.hasAttribute('data-added')).toBe(true)
+    expect(row('alpha.example')!.hasAttribute('data-added')).toBe(false)
   } finally {
     act(() => root.unmount())
     container.remove()

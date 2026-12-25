@@ -184,6 +184,8 @@ const messages = {
     githubRepositoryAriaLabel: '開啟 GitHub repo',
     rateExtension: '為這個擴充功能評分',
     rateExtensionAriaLabel: '在擴充功能商店為這個擴充功能評分',
+    otherProducts: '其他產品',
+    openInStore: '在擴充功能商店開啟 {name}',
   },
   en: {
     appName: 'Video Speed Shortcuts',
@@ -368,6 +370,8 @@ const messages = {
     githubRepositoryAriaLabel: 'Open GitHub repository',
     rateExtension: 'Rate this extension',
     rateExtensionAriaLabel: 'Rate this extension in the extension store',
+    otherProducts: 'Other products',
+    openInStore: 'Open {name} in the extension store',
   },
   'zh-CN': {
     appName: 'Video Speed Shortcuts',
@@ -552,6 +556,8 @@ const messages = {
     githubRepositoryAriaLabel: '打开 GitHub repo',
     rateExtension: '为这个扩展程序评分',
     rateExtensionAriaLabel: '在扩展程序商店为这个扩展程序评分',
+    otherProducts: '其他产品',
+    openInStore: '在扩展程序商店打开 {name}',
   },
   ja: {
     appName: 'Video Speed Shortcuts',
@@ -736,6 +742,8 @@ const messages = {
     githubRepositoryAriaLabel: 'GitHub リポジトリを開く',
     rateExtension: 'この拡張機能を評価',
     rateExtensionAriaLabel: '拡張機能ストアでこの拡張機能を評価',
+    otherProducts: '他の製品',
+    openInStore: '拡張機能ストアで {name} を開く',
   },
   ko: {
     appName: 'Video Speed Shortcuts',
@@ -920,6 +928,8 @@ const messages = {
     githubRepositoryAriaLabel: 'GitHub 저장소 열기',
     rateExtension: '이 확장 프로그램 평가하기',
     rateExtensionAriaLabel: '확장 프로그램 스토어에서 이 확장 프로그램 평가하기',
+    otherProducts: '다른 제품',
+    openInStore: '확장 프로그램 스토어에서 {name} 열기',
   },
 } as const
 

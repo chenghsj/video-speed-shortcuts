@@ -16,8 +16,12 @@ _Avoid_: boost mode, turbo mode
 A configurable playback speed that a shortcut applies directly, without stepping through intermediate speeds.
 _Avoid_: preset slot, saved rate
 
+**Background video**:
+A muted, looping video without controls that decorates a page. It yields to a paused video the user was watching.
+_Avoid_: ad video, hero video
+
 **Active video**:
-The video element selected for a shortcut action when a page contains multiple videos, based on playback state, available media, visibility, and picture-in-picture state.
+The video element selected for a shortcut action when a page contains multiple videos, based on picture-in-picture and fullscreen state, playback state, whether it has been watched, available media, and visibility.
 _Avoid_: focused video, primary video
 
 **Playback settings**:
@@ -27,7 +31,7 @@ _Avoid_: preferences, options blob
 ## Site rules
 
 **Site rule**:
-A hostname-scoped override that applies to the hostname and its subdomains. A rule can disable shortcuts or override the target speed and indicator visibility; the most specific matching hostname wins.
+A hostname-scoped override that applies to the hostname and its subdomains. A one-word intranet hostname matches only itself. A rule can disable shortcuts or override the target speed and indicator visibility; the most specific matching hostname wins.
 _Avoid_: domain filter, URL list, blocked site
 
 **Blocked site**:

@@ -1,7 +1,6 @@
 import { getSettings, subscribeSettings } from './shared/settings'
 import { isSettingsPayloadChange, LEGACY_STORAGE_KEY, maintainSettingsStorage } from './shared/settings-storage'
 import { LAST_UPDATE_KEY } from './shared/tab-update'
-import contentScriptFile from './content/index.ts?iife'
 import { GET_TAB_HOSTNAME } from './content/bootstrap'
 import { SiteRuleScopeChanged } from './popup/current-site'
 import { applyPopupEdit, POPUP_SETTINGS_EDIT } from './popup/settings-message'
@@ -21,6 +20,10 @@ const setActionIcon = (enabled: boolean): Promise<void> =>
   chrome.action.setIcon({ path: enabled ? ACTION_ICONS.enabled : ACTION_ICONS.disabled })
 
 const injectContentScriptIntoOpenTabs = async (): Promise<void> => {
+  // Reuse the declared file. Importing it here would also expose it to every website.
+  const scripts: { js?: string[]; world?: string }[] = chrome.runtime.getManifest().content_scripts ?? []
+  const files = scripts.find(script => script.world !== 'MAIN')?.js
+  if (!files?.length) return
   const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })
   const injectableTabs = tabs.filter(
     (tab): tab is chrome.tabs.Tab & { id: number } =>
@@ -33,7 +36,7 @@ const injectContentScriptIntoOpenTabs = async (): Promise<void> => {
     injectableTabs.map(tab =>
       chrome.scripting.executeScript({
         target: { tabId: tab.id, allFrames: true },
-        files: [contentScriptFile],
+        files,
       })
     )
   )
@@ -82,8 +85,4 @@ chrome.runtime.onInstalled.addListener(details => {
 
 chrome.runtime.onStartup.addListener(() => {
   void getSettings().catch(() => undefined)
-})
-
-chrome.action.onClicked.addListener(() => {
-  void chrome.runtime.openOptionsPage()
 })

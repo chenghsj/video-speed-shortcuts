@@ -13,7 +13,6 @@ describe('i18n', () => {
     expect(translate('zh-TW', 'applyRule')).toBe('套用規則')
     expect(translate('en', 'applyRule')).toBe('Apply rule')
     expect(translate('zh-TW', 'applySiteRule', { host: 'youtube.com' })).toBe('套用 youtube.com 的規則')
-    expect(translate('en', 'custom')).toBe('Custom')
     expect(translate('zh-TW', 'targetSpeed')).toBe('常用速度')
     expect(translate('zh-TW', 'targetSpeedDescription')).toContain('網站規則')
     expect(translate('zh-TW', 'toggleTargetSpeedTitle')).toBe('常用速度')

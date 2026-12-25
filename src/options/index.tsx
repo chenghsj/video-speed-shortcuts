@@ -79,6 +79,7 @@ const NumericField = ({
         value={value}
         onChange={event => onChange(event.target.value)}
         onBlur={onBlur}
+        onKeyDown={event => { if (event.key === 'Enter') onBlur() }}
         onWheel={event => event.currentTarget.blur()}
         className={`h-10 text-base font-semibold tracking-tight shadow-none ${suffix ? 'pr-9' : 'pr-2.5'}`}
       />

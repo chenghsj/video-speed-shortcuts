@@ -24,4 +24,12 @@ describe('resolveNextSpeed', () => {
     expect(resolveNextSpeed(afterFirstPress, 1, settings)).toBe(1.5)
     expect(resolveNextSpeed(afterFirstPress, -1, settings)).toBe(1)
   })
+
+  it('never steps against the requested direction outside the configured range', () => {
+    const range = { minimumSpeed: 0.25, maximumSpeed: 2, speedStep: 0.25 }
+    expect(resolveNextSpeed(3, 1, range)).toBe(3)
+    expect(resolveNextSpeed(3, -1, range)).toBe(2.75)
+    expect(resolveNextSpeed(0.1, -1, range)).toBe(0.1)
+    expect(resolveNextSpeed(0.1, 1, range)).toBe(0.35)
+  })
 })

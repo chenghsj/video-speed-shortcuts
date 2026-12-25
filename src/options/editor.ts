@@ -46,7 +46,8 @@ export const appendSiteRules = (rules: SiteRule[], text: string, rule: NewSiteRu
   let firstDuplicate = 0
   for (const [index, value] of text.split(/\r?\n/).entries()) {
     if (!value.trim()) continue
-    const host = normalizeHostname(value)
+    // A bare word is more likely a typo than an intranet host, so those need a full URL.
+    const host = normalizeHostname(value, { allowSingleLabel: value.includes('://') })
     if (!host) throw new SiteRuleInputError('invalid', index + 1)
     if (hosts.has(host)) firstDuplicate ||= index + 1
     hosts.add(host)
@@ -192,8 +193,10 @@ export const recordingErrors = (state: EditorState) => state.recordingDraft.map(
 export const applyEditorEdit = (state: EditorState, event: EditorEvent, latest: VideoSpeedSettings): VideoSpeedSettings => {
   const refreshed = reduceEditor(state, { type: 'settings-changed', settings: latest }).state
   const { effect } = reduceEditor({ ...refreshed, draftNumbers: state.draftNumbers }, event)
-  if (!effect) throw new Error('Edit conflicts with the current settings')
-  return effect.settings
+  if (effect) return effect.settings
+  // The latest settings can already hold the submitted number.
+  if (event.type === 'commit-number') return latest
+  throw new Error('Edit conflicts with the current settings')
 }
 
 export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTransition => {
@@ -226,7 +229,10 @@ export const reduceEditor = (state: EditorState, event: EditorEvent): EditorTran
           },
         }
       }
-      return save(state, normalizeSettings({ ...state.settings, [event.id]: value }))
+      const settings = normalizeSettings({ ...state.settings, [event.id]: value })
+      // Leaving an unchanged field must not rewrite the synchronized settings.
+      if (settings[event.id] === state.settings[event.id]) return { state: withSettings(state, state.settings) }
+      return save(state, settings)
     }
     case 'start-recording':
     case 'add-preferred-speed': {

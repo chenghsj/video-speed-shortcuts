@@ -1,7 +1,7 @@
 import { MEDIA_ACTION_KEYS, MEDIA_ACTIONS, MEDIA_EVENTS, isMediaAction, isMediaKey, keyCode, mediaBinding, type MediaAction } from '../shared/media-keys'
 import { listShortcuts } from '../shared/shortcuts'
 import type { KeyBinding, ShortcutId, VideoSpeedSettings } from '../shared/types'
-import { isTypingFocused } from './typing-target'
+import { isTypingFocused, shadowRootOf } from './typing-target'
 import { findActiveVideoInRoots, findVideoRoots } from './video-target'
 
 const containsVideoOrShadowRoot = (node: Node): boolean => {
@@ -29,7 +29,8 @@ export const installMediaControls = (
     // Transitions between controls in one shadow tree do not reach document.
     // Follow the focused hosts, including roots attached after the video loaded.
     if (video && mediaListeners) {
-      let root = document.activeElement?.shadowRoot
+      const focusedRoot = (element: Element | null) => element && shadowRootOf(element)
+      let root = focusedRoot(document.activeElement)
       while (root) {
         if (!focusRoots.has(root)) {
           focusRoots.add(root)
@@ -37,7 +38,7 @@ export const installMediaControls = (
           root.addEventListener('focusin', focusChanged, options)
           root.addEventListener('focusout', afterFocusOut, options)
         }
-        root = root.activeElement?.shadowRoot
+        root = focusedRoot(root.activeElement)
       }
     }
     const actions = video?.isConnected && video.readyState && !isTypingFocused()

@@ -7,12 +7,48 @@ const visibleArea = (video: HTMLVideoElement): number => {
   return width * height
 }
 
-const scoreVideo = (video: HTMLVideoElement): number => {
-  if (video.ownerDocument.pictureInPictureElement === video) return Number.MAX_SAFE_INTEGER
+const isPlaying = (video: HTMLVideoElement): boolean => !video.paused && !video.ended
 
-  const playing = !video.paused && !video.ended ? 1_000_000_000 : 0
-  const hasFrame = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? 100_000_000 : 0
-  return playing + hasFrame + visibleArea(video)
+// Muted loops without controls are page decoration, such as hero backgrounds.
+const isDecorative = (video: HTMLVideoElement): boolean => video.muted && video.loop && !video.controls
+
+const wasPlayed = (video: HTMLVideoElement): boolean => (video.played?.length ?? 0) > 0
+
+const isInPictureInPicture = (video: HTMLVideoElement): boolean => {
+  // The document only sees the outermost host of a video inside a shadow tree.
+  const root = video.getRootNode() as Document | ShadowRoot
+  return root.pictureInPictureElement === video
+}
+
+const isInFullscreen = (video: HTMLVideoElement): boolean => {
+  const fullscreen = video.ownerDocument.fullscreenElement
+  if (!fullscreen) return false
+  let node: Node | null = video
+  while (node && node !== fullscreen) node = node instanceof ShadowRoot ? node.host : node.parentNode
+  return node === fullscreen
+}
+
+// A video the page never shows or plays must not take keys such as Space from the page.
+const isControllable = (video: HTMLVideoElement): boolean => {
+  if (isInPictureInPicture(video)) return true
+  if (!isDecorative(video) && (isPlaying(video) || wasPlayed(video))) return true
+  return video.checkVisibility?.({ visibilityProperty: true }) ?? true
+}
+
+const playbackTier = (video: HTMLVideoElement, area: number): number => {
+  const decorative = isDecorative(video)
+  if (isPlaying(video)) return decorative ? 1 : video.muted ? 2 : 3
+  // The paused video someone was watching must stay reachable beside a playing background.
+  return !decorative && wasPlayed(video) && area > 0 ? 2 : 0
+}
+
+const scoreVideo = (video: HTMLVideoElement): number => {
+  if (isInPictureInPicture(video)) return Number.MAX_SAFE_INTEGER
+
+  const area = visibleArea(video)
+  const fullscreen = isInFullscreen(video) ? 100_000_000_000 : 0
+  const hasFrame = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? 1_000_000_000 : 0
+  return fullscreen + playbackTier(video, area) * 10_000_000_000 + hasFrame + area
 }
 
 type ShadowRootCache = {
@@ -60,7 +96,7 @@ export const findVideoRoots = (targetDocument: Document, refreshShadowRoots = tr
 
 export const findActiveVideoInRoots = (roots: (Document | ShadowRoot)[], minimumReadyState = 0): HTMLVideoElement | null =>
   roots.flatMap(root => Array.from(root.querySelectorAll('video')))
-    .filter(video => video.readyState >= minimumReadyState)
+    .filter(video => video.readyState >= minimumReadyState && isControllable(video))
     .reduce<HTMLVideoElement | null>(
       (best, video) => (!best || scoreVideo(video) > scoreVideo(best) ? video : best),
       null

@@ -17,18 +17,19 @@ A Manifest V3 browser extension that controls standard HTML5 video elements with
 
 - Hold `Space` to temporarily play at a configurable speed; release to restore the previous speed.
 - Short-press `Space` to play or pause.
-- Increase speed with `Shift + >` (`Shift + .`); hold to keep increasing.
-- Decrease speed with `Shift + <` (`Shift + ,`); hold to keep decreasing.
+- After you move to a button or similar control with `Tab`, `Space` and `Enter` operate that control. Click the page to give them back to the player.
+- Increase speed with `Shift + >` (`Shift + .`); hold to keep increasing. A video already above the configured maximum keeps its speed.
+- Decrease speed with `Shift + <` (`Shift + ,`); hold to keep decreasing. A video already below the configured minimum keeps its speed.
 - Reset speed with `Shift + /`.
 - Jump directly to your preferred speed with `Shift + "`. To add more speeds, open **Settings → General → Shortcuts → Preferred speeds → Add**, enter a multiplier, and optionally record a key. Each added speed has its own shortcuts and enable switch.
 - In the shortcut editor, focus a recording field and press a key combination. Choose **Add shortcut** for another way to trigger the same action. Each action accepts up to three shortcuts. **Save** applies the full set.
 - To record a media key, focus the shortcut field and press the key. For example, assign **Next track** to 2× and **Previous track** to 1.25×. Recording works when the browser delivers the key to the field. During playback, bindings also work with supported Media Session controls on video pages. The browser selects the active media session. Modifier combinations require a keyboard event. After installing, reload already-open video pages to enable Media Session controls there. After an update, the popup offers to reload tabs still running the previous shortcuts.
 - Enable or disable individual shortcut actions, record custom keys, and configure speed range, step, target speed, hold speed, and hold delay. Global and per-site target speeds share the configured minimum but may exceed the step-adjustment maximum, up to 4×.
 - Use the popup for quick enable/disable controls, indicator visibility, language, and theme.
-- Under **Settings → Sites**, the first switch (**Apply rule**) pauses or resumes the entire rule. Pausing keeps its settings and lets the next matching parent rule or your general settings apply. The **Shortcuts** switch controls whether shortcuts work on that site while its rule is active. Each row previews the shortcuts and their speeds. Expand a row to see more, or use the pencil in **Preferred speeds** to edit its multipliers. Leave a field blank to follow its general speed.
+- Under **Settings → Sites**, the first switch (**Apply rule**) pauses or resumes the entire rule. Pausing keeps its settings and lets the next matching parent rule or your general settings apply. The **Shortcuts** switch controls whether shortcuts work on that site while its rule is active. Each row previews the shortcuts and their speeds. Expand a row to see more, or use the pencil in **Preferred speeds** to edit its multipliers. Leave a field blank to follow its general speed. To add an intranet host with a one-word name, enter its full URL, such as `http://nas/`; that rule does not include subdomains.
 - Detect the interface language automatically, or choose English, Traditional Chinese, Simplified Chinese, Japanese, or Korean; choose System, Light, or Dark theme.
 - Extension names, descriptions, and toolbar tooltips support the same five languages and follow the browser language, with English as the fallback.
-- Select the playing or most visible video when a page contains multiple videos.
+- When a page contains multiple videos, select the picture-in-picture or fullscreen video first, then the one playing. A video you paused takes priority over a muted, looping background. Hidden videos that have not played are ignored, so `Space` still scrolls the page.
 - Run in website frames where extension content scripts are allowed.
 
 ## Development
@@ -88,6 +89,8 @@ Then create a non-empty, version-specific release notes file, for example:
 ```text
 .github/release-notes/v0.3.4.md
 ```
+
+The `overrides` entry in `package.json` replaces a vulnerable HTML parser used by `@crxjs/vite-plugin` at build time. Remove it once the plugin depends on a fixed version.
 
 Run the local release checks, commit the version metadata and release notes, create the matching annotated tag, and push both:
 
@@ -161,4 +164,4 @@ Video Speed Shortcuts is open source software licensed under the [MIT License](L
 
 ## Browser limitations
 
-The extension works with normal HTML5 `<video>` elements. Browser-internal pages, protected extension pages, closed shadow roots, and some cross-origin iframe focus arrangements cannot be controlled by a content script. The `<all_urls>` permission is required so the feature can run across websites.
+The extension works with normal HTML5 `<video>` elements. Browser-internal pages, protected extension pages, videos inside closed shadow roots, and some cross-origin iframe focus arrangements cannot be controlled by a content script. The `<all_urls>` permission is required so the feature can run across websites.

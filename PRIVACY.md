@@ -15,11 +15,11 @@ The extension does not use analytics services, advertising services, tracking te
 The extension stores only the settings needed to provide its features:
 
 - enabled or disabled state;
-- playback speed range, step, hold speed, and hold delay;
+- playback speed range, step, preferred speeds, hold speed, and hold delay;
 - keyboard shortcuts;
 - indicator visibility;
 - interface language and theme; and
-- hostnames the user explicitly adds to the site scope list.
+- hostnames the user explicitly adds as site rules, with their speeds and indicator choices.
 
 These settings are stored through the browser's `storage.sync` API. The extension also keeps the last complete settings in the browser's local extension storage for recovery from incomplete updates. If browser synchronization is enabled, the browser provider may synchronize the settings between browsers signed in to the same account. This synchronization is controlled by the browser and its provider and is subject to the provider's privacy policy. Video Speed Shortcuts does not operate or receive data from that synchronization service.
 
